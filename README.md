@@ -19,7 +19,9 @@ A real-time customer support agent that answers questions from company documenta
 ## Privacy and limits
 
 - Every visitor gets a private copy of the sample orders, tickets and articles. Nobody sees what another visitor adds or changes.
-- A visitor's copy is kept in memory only, and disappears when the server restarts. Signed-in articles and tickets are saved in Firestore under that account.
+- A visitor's copy is kept in memory only, and disappears when the server restarts. Signed-in articles (up to 100) and tickets are saved in Firestore under that account.
+- If Firestore cannot be reached, the app says so instead of showing unsaved work as saved.
+- Browsers cannot write to Firestore: only the server does, after checking the sign-in token and every field. `firestore.rules` lets an account read its own documents and nothing else.
 - Chat is limited to 35 messages a minute for each address.
 - Sample order dates move with today's date, so the return-window examples keep working.
 - This is a demo with sample data. Do not enter real customer details.
@@ -75,6 +77,15 @@ Open `http://localhost:8080`.
 ```bash
 npm test
 npm run typecheck
+npm run test:emulators   # signed-in flow and security rules, needs Java 21+
+```
+
+`test:emulators` signs in through an emulated Google account and checks saving, restarts, privacy and rules on local emulators. It never touches the real project.
+
+## Release the security rules
+
+```bash
+npx firebase-tools deploy --only firestore:rules
 ```
 
 ## License

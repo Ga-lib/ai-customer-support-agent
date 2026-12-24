@@ -15,7 +15,14 @@ import {
   Sun,
   Wrench,
 } from "lucide-react";
-import { auth, getStandaloneUrl, normalizeLocalhost, signInWithGoogle, signOutUser } from "./firebase";
+import {
+  auth,
+  getSignInToken,
+  getStandaloneUrl,
+  normalizeLocalhost,
+  signInWithGoogle,
+  signOutUser,
+} from "./firebase";
 import { MessageItem } from "./components/MessageItem";
 import { KnowledgeBaseView } from "./components/KnowledgeBaseView";
 import { EscalationsView } from "./components/EscalationsView";
@@ -48,10 +55,40 @@ function loadVisitorId(): string {
 const VISITOR_ID = loadVisitorId();
 const CONVERSATION_ID = `conv-${Math.random().toString(36).slice(2, 10)}`;
 
+const WELCOME: ChatMessage = {
+  id: "welcome-1",
+  role: "assistant",
+  content:
+    "Welcome to **SupportPilot**. Ask about shipping, returns, warranties, billing, or include an order ID like `NC-1042`, `NC-1088`, `NC-1104`, or `NC-1120` to run a live multi-step check.\n\nIf an issue needs special authority (like a duplicate charge or post-shipment intercept), I'll prepare a full handoff brief in the **Escalations** tab.",
+  createdAt: new Date().toISOString(),
+};
+
+/** Calls the API as the signed-in account or this visitor. Throws an Error with a readable message. */
+async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
+  const send = async (forceRefresh: boolean) => {
+    const token = await getSignInToken(forceRefresh);
+    return fetch(`/api${path}`, {
+      method,
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : { "X-Visitor-Id": VISITOR_ID }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  };
+  let res = await send(false);
+  if (res.status === 401) res = await send(true);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || "Something went wrong. Please try again.");
+  return data as T;
+}
+
+const errorText = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Please try again.");
+
 export function App() {
   const [theme, setTheme] = useState<"dark" | "light">("dark");
   const [activeTab, setActiveTab] = useState<TabId>("chat");
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null | undefined>(auth ? undefined : null); // undefined: not known yet
   const [authBanner, setAuthBanner] = useState<{ message: string; showLink: boolean } | null>(null);
 
   const [connState, setConnState] = useState<ConnectionState>("connecting");
@@ -60,15 +97,7 @@ export function App() {
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
 
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: "welcome-1",
-      role: "assistant",
-      content:
-        "Welcome to **SupportPilot**. Ask about shipping, returns, warranties, billing, or include an order ID like `NC-1042`, `NC-1088`, `NC-1104`, or `NC-1120` to run a live multi-step check.\n\nIf an issue needs special authority (like a duplicate charge or post-shipment intercept), I'll prepare a full handoff brief in the **Escalations** tab.",
-      createdAt: new Date().toISOString(),
-    },
-  ]);
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [thinkingStatus, setThinkingStatus] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -79,6 +108,8 @@ export function App() {
 
   const wsRef = useRef<WebSocket | null>(null);
   const streamingMsgIdRef = useRef<string | null>(null);
+  const answeringSocketRef = useRef<WebSocket | null>(null);
+  const accountRef = useRef<string | null>(null);
   const endRef = useRef<HTMLDivElement | null>(null);
   const reconnectTimerRef = useRef<number | null>(null);
 
@@ -90,68 +121,81 @@ export function App() {
     normalizeLocalhost();
     if (!auth) return;
     return onAuthStateChanged(auth, (current) => {
+      const previous = accountRef.current;
+      accountRef.current = current?.uid || null;
+      if (previous && previous !== accountRef.current) {
+        // Someone signed out: leave nothing of theirs on the screen.
+        streamingMsgIdRef.current = null;
+        answeringSocketRef.current = null;
+        setMessages([WELCOME]);
+        setLiveTrace([]);
+        setLiveSources([]);
+        setInspectedMsgId(null);
+        setThinkingStatus(null);
+        setSending(false);
+        setArticles([]);
+        setOrders([]);
+        setTickets([]);
+      }
       setUser(current);
       if (current) setAuthBanner(null);
     });
   }, []);
 
-  const authHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    if (!user) return { "Content-Type": "application/json", "X-Visitor-Id": VISITOR_ID };
-    const token = await user.getIdToken();
-    return {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    };
-  }, [user]);
-
-  const authHeadersRef = useRef(authHeaders);
+  const showError = useCallback((err: unknown) => {
+    setAuthBanner({ message: errorText(err), showLink: false });
+  }, []);
 
   // Tells the server whose live updates this tab should receive.
   const joinSession = useCallback(async () => {
-    const idToken = await user?.getIdToken();
+    const idToken = await getSignInToken().catch(() => undefined);
     if (wsRef.current?.readyState !== WebSocket.OPEN) return;
     wsRef.current.send(
       JSON.stringify({ type: "join", conversationId: CONVERSATION_ID, visitorId: VISITOR_ID, idToken })
     );
-  }, [user]);
-  const joinSessionRef = useRef(joinSession);
+  }, []);
 
   useEffect(() => {
-    authHeadersRef.current = authHeaders;
-    joinSessionRef.current = joinSession;
+    if (user === undefined) return;
     void joinSession();
-  }, [authHeaders, joinSession]);
+    let stale = false; // the account changed while loading, so these answers are someone else's
+    const load = <T,>(path: string, show: (data: T) => void) =>
+      api<T>(path)
+        .then((data) => {
+          if (!stale) show(data);
+        })
+        .catch((err) => {
+          if (!stale) showError(err);
+        });
+    void load<{ quickPrompts: QuickPrompt[] }>("/config", (d) => setQuickPrompts(d.quickPrompts));
+    void load<{ articles: KnowledgeArticle[] }>("/kb", (d) => setArticles(d.articles));
+    void load<{ orders: OrderRecord[] }>("/orders", (d) => setOrders(d.orders));
+    void load<{ tickets: SupportTicket[] }>("/tickets", (d) => setTickets(d.tickets));
+    return () => {
+      stale = true;
+    };
+  }, [user, joinSession, showError]);
 
-  const loadWorkspaceData = useCallback(async () => {
-    const headers = await authHeaders();
-    const [cfgRes, kbRes, ordRes, tktRes] = await Promise.all([
-      fetch("/api/config"),
-      fetch("/api/kb", { headers }),
-      fetch("/api/orders", { headers }),
-      fetch("/api/tickets", { headers }),
-    ]);
+  // An address change in chat also changes the order list.
+  const refreshOrders = useCallback(() => {
+    const account = accountRef.current;
+    api<{ orders: OrderRecord[] }>("/orders")
+      .then((d) => {
+        if (accountRef.current === account) setOrders(d.orders);
+      })
+      .catch(() => {});
+  }, []);
 
-    if (cfgRes.ok) {
-      const cfg = await cfgRes.json();
-      setQuickPrompts(cfg.quickPrompts || []);
-    }
-    if (kbRes.ok) {
-      const kbData = await kbRes.json();
-      setArticles(kbData.articles || []);
-    }
-    if (ordRes.ok) {
-      const ordData = await ordRes.json();
-      setOrders(ordData.orders || []);
-    }
-    if (tktRes.ok) {
-      const tktData = await tktRes.json();
-      setTickets(tktData.tickets || []);
-    }
-  }, [authHeaders]);
-
-  useEffect(() => {
-    void loadWorkspaceData();
-  }, [loadWorkspaceData]);
+  /** Ends the answer in progress with an error, so the message box works again. */
+  const failAnswer = useCallback((text: string) => {
+    const targetId = streamingMsgIdRef.current;
+    streamingMsgIdRef.current = null;
+    answeringSocketRef.current = null;
+    setSending(false);
+    setThinkingStatus(null);
+    if (!targetId) return;
+    setMessages((prev) => prev.map((m) => (m.id === targetId ? { ...m, content: text, streaming: false } : m)));
+  }, []);
 
   // WebSocket setup with automatic reconnect
   useEffect(() => {
@@ -166,7 +210,7 @@ export function App() {
 
       ws.onopen = () => {
         setConnState("live");
-        void joinSessionRef.current();
+        void joinSession();
       };
 
       ws.onmessage = (event) => {
@@ -200,15 +244,15 @@ export function App() {
             setLiveSources(data.sources || []);
             break;
 
-          case "token":
+          case "token": {
             setThinkingStatus(null);
-            if (!streamingMsgIdRef.current) break;
+            const targetId = streamingMsgIdRef.current;
+            if (!targetId) break;
             setMessages((prev) =>
-              prev.map((m) =>
-                m.id === streamingMsgIdRef.current ? { ...m, content: m.content + String(data.text || "") } : m
-              )
+              prev.map((m) => (m.id === targetId ? { ...m, content: m.content + String(data.text || "") } : m))
             );
             break;
+          }
 
           case "escalation.created":
           case "ticket.created":
@@ -243,6 +287,8 @@ export function App() {
           case "message.complete": {
             const finalMsg = data.message as ChatMessage;
             const targetId = streamingMsgIdRef.current;
+            answeringSocketRef.current = null;
+            if (!targetId) break;
             setMessages((prev) =>
               prev.map((m) =>
                 m.id === targetId ? { ...finalMsg, id: targetId, streaming: false } : m
@@ -252,36 +298,20 @@ export function App() {
             streamingMsgIdRef.current = null;
             setSending(false);
             setThinkingStatus(null);
-            // Refresh orders in case an address update mutated an order
-            authHeadersRef
-              .current()
-              .then((headers) => fetch("/api/orders", { headers }))
-              .then((r) => (r.ok ? r.json() : null))
-              .then((d) => d?.orders && setOrders(d.orders))
-              .catch(() => {});
+            refreshOrders();
             break;
           }
 
           case "error":
-            setSending(false);
-            setThinkingStatus(null);
-            if (streamingMsgIdRef.current) {
-              const targetId = streamingMsgIdRef.current;
-              setMessages((prev) =>
-                prev.map((m) =>
-                  m.id === targetId
-                    ? { ...m, content: data.error || "Unable to complete request.", streaming: false }
-                    : m
-                )
-              );
-              streamingMsgIdRef.current = null;
-            }
+            if (streamingMsgIdRef.current) failAnswer(data.error || "Unable to complete request.");
+            else showError(new Error(data.error));
             break;
         }
       };
 
       ws.onclose = () => {
         setConnState("offline");
+        if (answeringSocketRef.current === ws) failAnswer("Connection interrupted. Please try again.");
         if (!closedByUnmount) {
           reconnectTimerRef.current = window.setTimeout(connect, 2500);
         }
@@ -294,7 +324,7 @@ export function App() {
       if (reconnectTimerRef.current) window.clearTimeout(reconnectTimerRef.current);
       wsRef.current?.close();
     };
-  }, []);
+  }, [failAnswer, joinSession, refreshOrders, showError]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -331,60 +361,50 @@ export function App() {
       setInspectedMsgId(placeholderId);
       setMessages((prev) => [...prev, userMsg, placeholder]);
 
-      const idToken = user ? await user.getIdToken() : undefined;
-
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(
-          JSON.stringify({
-            type: "chat.send",
-            conversationId: CONVERSATION_ID,
-            message: text,
-            visitorId: VISITOR_ID,
-            idToken,
-          })
-        );
-        return;
-      }
-
-      // Clean REST fallback if WebSocket is reconnecting
       try {
-        const headers = await authHeaders();
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ message: text, conversationId: CONVERSATION_ID }),
+        const idToken = await getSignInToken();
+        if (streamingMsgIdRef.current !== placeholderId) return; // signed out meanwhile
+
+        if (wsRef.current?.readyState === WebSocket.OPEN) {
+          answeringSocketRef.current = wsRef.current;
+          wsRef.current.send(
+            JSON.stringify({
+              type: "chat.send",
+              conversationId: CONVERSATION_ID,
+              message: text,
+              visitorId: VISITOR_ID,
+              idToken,
+            })
+          );
+          return;
+        }
+
+        // Plain request while the WebSocket is reconnecting
+        const { message: finalMsg } = await api<{ message: ChatMessage }>("/chat", "POST", {
+          message: text,
+          conversationId: CONVERSATION_ID,
         });
-        if (!res.ok) throw new Error("Request failed");
-        const data = await res.json();
-        const finalMsg = data.message as ChatMessage;
+        if (streamingMsgIdRef.current !== placeholderId) return;
+        streamingMsgIdRef.current = null;
         setLiveTrace(finalMsg.toolTrace || []);
         setLiveSources(finalMsg.sources || []);
         setMessages((prev) =>
           prev.map((m) => (m.id === placeholderId ? { ...finalMsg, id: placeholderId, streaming: false } : m))
         );
-        if (finalMsg.ticket) {
-          setTickets((prev) =>
-            prev.some((t) => t.id === finalMsg.ticket!.id) ? prev : [finalMsg.ticket!, ...prev]
-          );
-        }
-      } catch {
-        setMessages((prev) =>
-          prev.map((m) =>
-            m.id === placeholderId
-              ? { ...m, content: "Connection interrupted. Please try again.", streaming: false }
-              : m
-          )
-        );
-      } finally {
-        streamingMsgIdRef.current = null;
+        const { ticket } = finalMsg;
+        if (ticket) setTickets((prev) => (prev.some((t) => t.id === ticket.id) ? prev : [ticket, ...prev]));
         setSending(false);
         setThinkingStatus(null);
+        refreshOrders();
+      } catch (err) {
+        if (streamingMsgIdRef.current === placeholderId) failAnswer(errorText(err));
       }
     },
-    [authHeaders, sending, user]
+    [failAnswer, refreshOrders, sending]
   );
 
   const handleSignIn = async () => {
+    setAuthBanner(null);
     const res = await signInWithGoogle();
     if (res.needsStandaloneTab) {
       setAuthBanner({ message: res.error || "Open in browser to sign in.", showLink: true });
@@ -400,51 +420,38 @@ export function App() {
     content: string;
     tags: string[];
   }) => {
-    const headers = await authHeaders();
-    const res = await fetch("/api/kb", {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err.error || "Could not create article.");
-    }
-    const { article } = await res.json();
+    const { article } = await api<{ article: KnowledgeArticle }>("/kb", "POST", payload);
     setArticles((prev) => [article, ...prev]);
   };
 
   const handleDeleteArticle = async (id: string) => {
-    const headers = await authHeaders();
-    const res = await fetch(`/api/kb/${id}`, { method: "DELETE", headers });
-    if (res.ok) {
+    try {
+      await api(`/kb/${id}`, "DELETE");
       setArticles((prev) => prev.filter((a) => a.id !== id));
+    } catch (err) {
+      showError(err);
     }
   };
+
+  const showTicket = (ticket: SupportTicket) =>
+    setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
 
   const handleUpdateTicketStatus = async (ticketId: string, status: SupportTicket["status"]) => {
-    const headers = await authHeaders();
-    const res = await fetch(`/api/tickets/${ticketId}`, {
-      method: "PATCH",
-      headers,
-      body: JSON.stringify({ status }),
-    });
-    if (res.ok) {
-      const { ticket } = await res.json();
-      setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
+    try {
+      showTicket((await api<{ ticket: SupportTicket }>(`/tickets/${ticketId}`, "PATCH", { status })).ticket);
+    } catch (err) {
+      showError(err);
     }
   };
 
+  /** Returns false when the reply was not sent, so the text stays in the box. */
   const handleSendTicketReply = async (ticketId: string, body: string) => {
-    const headers = await authHeaders();
-    const res = await fetch(`/api/tickets/${ticketId}/reply`, {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ body }),
-    });
-    if (res.ok) {
-      const { ticket } = await res.json();
-      setTickets((prev) => prev.map((t) => (t.id === ticket.id ? ticket : t)));
+    try {
+      showTicket((await api<{ ticket: SupportTicket }>(`/tickets/${ticketId}/reply`, "POST", { body })).ticket);
+      return true;
+    } catch (err) {
+      showError(err);
+      return false;
     }
   };
 
@@ -523,12 +530,12 @@ export function App() {
           </button>
 
           {user ? (
-            <button type="button" className="btn-ghost" onClick={signOutUser}>
+            <button type="button" className="btn-ghost" onClick={signOutUser} aria-label="Sign out">
               <LogOut size={15} />
               <span className="hide-sm">{user.displayName?.split(" ")[0] || "Sign out"}</span>
             </button>
           ) : (
-            <button type="button" className="btn-secondary" onClick={handleSignIn}>
+            <button type="button" className="btn-secondary" onClick={handleSignIn} aria-label="Sign in with Google">
               <LogIn size={15} />
               <span className="hide-sm">Sign in</span>
             </button>
@@ -544,6 +551,9 @@ export function App() {
               Open in Browser to Sign In <ExternalLink size={13} />
             </a>
           )}
+          <button type="button" className="btn-ghost" onClick={() => setAuthBanner(null)}>
+            Dismiss
+          </button>
         </div>
       )}
 

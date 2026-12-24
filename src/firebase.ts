@@ -7,7 +7,6 @@ import {
   type Auth,
   type User,
 } from "firebase/auth";
-import { getFirestore, type Firestore } from "firebase/firestore";
 import rawConfig from "../firebase-applet-config.json";
 
 interface FirebaseAppletConfig {
@@ -17,22 +16,19 @@ interface FirebaseAppletConfig {
   storageBucket: string;
   messagingSenderId: string;
   appId: string;
-  firestoreDatabaseId?: string;
 }
 
 const config = rawConfig as FirebaseAppletConfig;
 
 let app: FirebaseApp | null = null;
 let auth: Auth | null = null;
-let db: Firestore | null = null;
 
 if (config?.apiKey && config?.projectId) {
   app = initializeApp(config);
   auth = getAuth(app);
-  db = getFirestore(app, config.firestoreDatabaseId || "(default)");
 }
 
-export { auth, db };
+export { auth };
 
 export function normalizeLocalhost(): boolean {
   const url = new URL(window.location.href);
@@ -60,27 +56,36 @@ export async function signInWithGoogle(): Promise<{
     const cred = await signInWithPopup(auth, provider);
     return { user: cred.user, needsStandaloneTab: false };
   } catch (err: unknown) {
-    const code = (err as { code?: string })?.code || "";
-    const embedded = window.self !== window.top;
-    if (
-      embedded ||
-      code === "auth/popup-blocked" ||
-      code === "auth/popup-closed-by-user" ||
-      code === "auth/cancelled-popup-request" ||
-      code === "auth/unauthorized-domain"
-    ) {
+    if (window.self !== window.top) {
       return {
         user: null,
         needsStandaloneTab: true,
         error: "Popup sign-in was blocked in this view. Open the app in a browser tab to sign in.",
       };
     }
+    const code = (err as { code?: string })?.code || "";
+    // Closing the window is a choice, not a problem to report.
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+      return { user: null, needsStandaloneTab: false };
+    }
+    const known: Record<string, string> = {
+      "auth/popup-blocked": "Your browser blocked the sign-in window. Allow pop-ups for this site and try again.",
+      "auth/unauthorized-domain": "Google sign-in is not enabled for this web address.",
+      "auth/network-request-failed": "Could not reach Google. Check your connection and try again.",
+    };
     return {
       user: null,
       needsStandaloneTab: false,
-      error: err instanceof Error ? err.message : "Could not complete Google sign-in.",
+      error: known[code] || "Could not complete Google sign-in. Please try again.",
     };
   }
+}
+
+/** The signed-in account's token. Waits for a saved session to load, so nobody is a visitor by mistake. */
+export async function getSignInToken(forceRefresh = false): Promise<string | undefined> {
+  if (!auth) return undefined;
+  await auth.authStateReady();
+  return auth.currentUser?.getIdToken(forceRefresh);
 }
 
 export async function signOutUser(): Promise<void> {

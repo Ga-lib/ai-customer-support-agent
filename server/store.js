@@ -19,8 +19,24 @@ function loadFirebaseConfig() {
 
 const MAX_WORKSPACES = 500;
 const MAX_CUSTOM_ARTICLES = 50;
+const MAX_SAVED_ARTICLES = 100;
+const MAX_LISTED_TICKETS = 500;
 const MAX_TICKETS = 100;
 const VISITOR_PREFIX = "visitor:";
+const DOC_ID = /^[a-zA-Z0-9_-]{1,120}$/;
+
+/** An error whose message is safe to show to the person using the app. */
+export class PublicError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function storageError(action, err) {
+  console.error(`Firestore could not ${action}:`, err.message);
+  return new PublicError(503, `Could not ${action} right now. Please try again.`);
+}
 
 /** Visitors without an account keep their data in memory only. */
 export function visitorOwner(id) {
@@ -88,34 +104,38 @@ export class SupportStore {
     return ws;
   }
 
+  /**
+   * The account behind a sign-in token, or null when none was sent. A bad token is an error:
+   * treating it as "not signed in" would put the person's work in a throwaway workspace.
+   */
   async verifyToken(authHeader) {
-    if (!authHeader || !authHeader.startsWith("Bearer ") || !this.adminAuth) return null;
-    const token = authHeader.slice(7).trim();
+    const token = /^Bearer\s+(\S+)$/.exec(authHeader || "")?.[1];
     if (!token) return null;
     try {
       return await this.adminAuth.verifyIdToken(token);
-    } catch {
-      return null;
+    } catch (err) {
+      console.error("Sign-in token rejected:", err.code || err.message);
+      throw new PublicError(401, "Your sign-in could not be confirmed. Please sign in again.");
+    }
+  }
+
+  /** This account's documents in Firestore; an empty list for anonymous visitors. */
+  async savedDocs(collection, ownerId, limit) {
+    if (!this.isSaved(ownerId)) return [];
+    try {
+      const snap = await this.db.collection(collection).where("ownerId", "==", ownerId).limit(limit).get();
+      return snap.docs.map((doc) => ({ ...doc.data(), id: doc.id }));
+    } catch (err) {
+      throw storageError(collection === "tickets" ? "load your tickets" : "load your articles", err);
     }
   }
 
   async listArticles({ ownerId = null, category = null, query = "" } = {}) {
-    const custom = new Map(this.workspace(ownerId).articles);
-    if (this.isSaved(ownerId)) {
-      try {
-        const snap = await this.db
-          .collection("kb_articles")
-          .where("ownerId", "==", ownerId)
-          .limit(100)
-          .get();
-        for (const doc of snap.docs) custom.set(doc.id, { ...doc.data(), id: doc.id, isSeed: false });
-      } catch (err) {
-        console.error("Could not read saved articles:", err.message);
-      }
-    }
+    const saved = await this.savedDocs("kb_articles", ownerId, MAX_SAVED_ARTICLES);
+    const custom = [...this.workspace(ownerId).articles.values(), ...saved];
 
     const q = String(query || "").trim().toLowerCase();
-    return [...this.seedArticles, ...custom.values()].filter((a) => {
+    return [...this.seedArticles, ...custom].filter((a) => {
       if (category && category !== "All" && a.category.toLowerCase() !== category.toLowerCase()) {
         return false;
       }
@@ -142,11 +162,15 @@ export class SupportStore {
     };
 
     if (this.isSaved(ownerId)) {
+      const saved = await this.savedDocs("kb_articles", ownerId, MAX_SAVED_ARTICLES);
+      if (saved.length >= MAX_SAVED_ARTICLES) {
+        throw new PublicError(409, `You can save up to ${MAX_SAVED_ARTICLES} articles. Delete one first.`);
+      }
       try {
         await this.db.collection("kb_articles").doc(id).set(article);
         return article;
       } catch (err) {
-        console.error("Could not save the article, keeping it in memory:", err.message);
+        throw storageError("save the article", err);
       }
     }
     const { articles } = this.workspace(ownerId);
@@ -156,19 +180,17 @@ export class SupportStore {
   }
 
   async deleteArticle(articleId, ownerId) {
-    if (this.isSaved(ownerId)) {
-      try {
-        const ref = this.db.collection("kb_articles").doc(articleId);
-        const snap = await ref.get();
-        if (snap.exists && snap.data()?.ownerId === ownerId) {
-          await ref.delete();
-          return true;
-        }
-      } catch (err) {
-        console.error("Could not delete the saved article:", err.message);
-      }
+    if (!this.isSaved(ownerId)) return this.workspace(ownerId).articles.delete(articleId);
+    if (!DOC_ID.test(articleId)) return false;
+    try {
+      const ref = this.db.collection("kb_articles").doc(articleId);
+      const snap = await ref.get();
+      if (!snap.exists || snap.data().ownerId !== ownerId) return false;
+      await ref.delete();
+      return true;
+    } catch (err) {
+      throw storageError("delete the article", err);
     }
-    return this.workspace(ownerId).articles.delete(articleId);
   }
 
   listOrders(ownerId = null) {
@@ -190,48 +212,53 @@ export class SupportStore {
   }
 
   async listTickets({ ownerId = null } = {}) {
-    const items = new Map(this.workspace(ownerId).tickets);
-    if (this.isSaved(ownerId)) {
-      try {
-        const snap = await this.db.collection("tickets").where("ownerId", "==", ownerId).limit(100).get();
-        for (const doc of snap.docs) {
-          if (!items.has(doc.id)) items.set(doc.id, { ...doc.data(), id: doc.id });
-        }
-      } catch (err) {
-        console.error("Could not read saved tickets:", err.message);
-      }
-    }
-    return Array.from(items.values()).sort(
+    const saved = await this.savedDocs("tickets", ownerId, MAX_LISTED_TICKETS);
+    return [...this.workspace(ownerId).tickets.values(), ...saved].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
   }
 
-  /** A ticket of this owner, from memory or, after a restart, from Firestore. */
-  async getTicket(ticketId, ownerId = null) {
-    const local = this.workspace(ownerId).tickets.get(ticketId);
-    if (local || !this.isSaved(ownerId)) return local || null;
-    try {
-      const snap = await this.db.collection("tickets").doc(ticketId).get();
-      const data = snap.exists ? snap.data() : null;
-      return data?.ownerId === ownerId ? { ...data, id: ticketId } : null;
-    } catch (err) {
-      console.error("Could not read the saved ticket:", err.message);
-      return null;
-    }
+  /** True when an account's ticket could not be written to Firestore and lives in memory only. */
+  isUnsaved(ticketId, ownerId) {
+    const ticket = this.workspace(ownerId).tickets.get(ticketId);
+    return Boolean(ticket && !ticket.isSeed && this.isSaved(ownerId));
   }
 
+  /** Saves to Firestore for an account. Falls back to memory, so a handoff is never dropped. */
   async saveTicket(ticket, ownerId) {
     const { tickets } = this.workspace(ownerId);
-    if (!tickets.has(ticket.id) && tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
-    tickets.set(ticket.id, ticket);
     if (this.isSaved(ownerId) && !ticket.isSeed) {
       try {
         await this.db.collection("tickets").doc(ticket.id).set(ticket);
+        tickets.delete(ticket.id);
+        return ticket;
       } catch (err) {
         console.error("Could not save the ticket, keeping it in memory:", err.message);
       }
     }
+    if (!tickets.has(ticket.id) && tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
+    tickets.set(ticket.id, ticket);
     return ticket;
+  }
+
+  /** Applies `change` to one of this owner's tickets, or returns null when they have no such ticket. */
+  async changeTicket(ticketId, ownerId, change) {
+    const local = this.workspace(ownerId).tickets.get(ticketId);
+    if (local) return this.saveTicket(change(local), ownerId);
+    if (!this.isSaved(ownerId) || !DOC_ID.test(ticketId)) return null;
+    const ref = this.db.collection("tickets").doc(ticketId);
+    try {
+      // A transaction, so two replies sent at the same moment are both kept.
+      return await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists || snap.data().ownerId !== ownerId) return null;
+        const next = change({ ...snap.data(), id: ticketId });
+        tx.set(ref, next);
+        return next;
+      });
+    } catch (err) {
+      throw storageError("update the ticket", err);
+    }
   }
 
   async createTicket(data, ownerId = null) {
@@ -260,33 +287,23 @@ export class SupportStore {
   }
 
   async updateTicket(ticketId, patch, ownerId = null) {
-    const ticket = await this.getTicket(ticketId, ownerId);
-    if (!ticket) return null;
-    return this.saveTicket(
-      {
-        ...ticket,
-        ...(patch.status ? { status: patch.status } : {}),
-        ...(patch.priority ? { priority: patch.priority } : {}),
-        updatedAt: new Date().toISOString(),
-      },
-      ownerId
-    );
+    return this.changeTicket(ticketId, ownerId, (ticket) => ({
+      ...ticket,
+      ...(patch.status ? { status: patch.status } : {}),
+      ...(patch.priority ? { priority: patch.priority } : {}),
+      updatedAt: new Date().toISOString(),
+    }));
   }
 
   async addTicketReply(ticketId, { author = "Support Specialist", body }, ownerId = null) {
-    const ticket = await this.getTicket(ticketId, ownerId);
-    if (!ticket) return null;
     const reply = { id: `rep-${crypto.randomUUID()}`, author, body, createdAt: new Date().toISOString() };
-    const updated = await this.saveTicket(
-      {
-        ...ticket,
-        status: ticket.status === "open" ? "in_progress" : ticket.status,
-        replies: [...(ticket.replies || []), reply].slice(-100),
-        updatedAt: reply.createdAt,
-      },
-      ownerId
-    );
-    return { ticket: updated, reply };
+    const ticket = await this.changeTicket(ticketId, ownerId, (current) => ({
+      ...current,
+      status: current.status === "open" ? "in_progress" : current.status,
+      replies: [...(current.replies || []), reply].slice(-100),
+      updatedAt: reply.createdAt,
+    }));
+    return ticket && { ticket, reply };
   }
 
   /** Sample-data counts only, so the public numbers say nothing about visitors. */

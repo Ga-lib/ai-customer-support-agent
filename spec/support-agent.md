@@ -46,6 +46,6 @@ Node.js Server (Express + ws)
 - Sample questions across policies, orders, refunds, shipping, and escalations return grounded answers with cited sources.
 - Multi-step prompts invoke multiple tools in sequence and stream live trace events over WebSocket.
 - Escalations appear immediately in the Human Handoff Queue; human replies push back to the chat thread in real time.
-- Knowledge base articles can be searched, filtered, created, updated, and deleted, with immediate re-indexing.
-- Unauthenticated visitors can test the full workspace; saving personal KB articles, conversations, and tickets uses Google Sign-In and owner-scoped Firestore rules.
-- Automated tests cover RAG scoring, tool guardrails, multi-step escalation logic, REST endpoints, and WebSocket streaming.
+- Knowledge base articles can be searched, filtered, created and deleted, with immediate re-indexing.
+- Unauthenticated visitors can test the full workspace; saving personal KB articles and tickets uses Google Sign-In. Only the server writes to Firestore; the rules allow owners to read their own documents.
+- Automated tests cover RAG scoring, tool guardrails, multi-step escalation logic, REST endpoints, WebSocket streaming, the signed-in Firestore flow, and security rules.

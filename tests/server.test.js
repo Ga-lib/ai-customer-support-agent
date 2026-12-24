@@ -106,6 +106,34 @@ test("an oversized frame closes one socket and leaves the server running", async
   assert.equal((await api(null, "/health")).status, 200);
 });
 
+test("a bad sign-in token gets a clear 401 over REST and WebSocket, and nothing is created", async () => {
+  const res = await fetch(`http://${base}/api/kb`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer not-a-token", "X-Visitor-Id": ALICE },
+    body: JSON.stringify({ title: "Lost note", category: "Billing", content: "This must not vanish silently." }),
+  });
+  assert.equal(res.status, 401);
+  assert.match((await res.json()).error, /sign in again/i);
+  assert.ok(!(await api(ALICE, "/kb")).body.articles.some((a) => a.title === "Lost note"));
+
+  const { ws, events } = await openSocket(ALICE, "conv-token");
+  ws.send(JSON.stringify({ type: "chat.send", visitorId: ALICE, idToken: "not-a-token", message: "hello" }));
+  await until(() => events.some((e) => e.type === "error"));
+  assert.match(events.at(-1).error, /sign in again/i);
+  ws.close();
+});
+
+test("bad requests get JSON errors without a stack trace", async () => {
+  const broken = await fetch(`http://${base}/api/chat`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{oops",
+  });
+  assert.equal(broken.status, 400);
+  assert.deepEqual(await broken.json(), { error: "Bad request." });
+  assert.equal((await api(ALICE, "/nothing-here")).status, 404);
+});
+
 test("chat is limited to 35 messages a minute for each address", async () => {
   let last;
   for (let i = 0; i < 40; i += 1) last = await api(BOB, "/chat", "POST", { message: "shipping cost" });

@@ -377,6 +377,11 @@ export async function runSupportAgent({
     });
   }
 
+  if (escalationTicket && store.isUnsaved(escalationTicket.id, ownerId)) {
+    reply +=
+      "\n\n**Note:** this ticket could not be saved to your account yet, so it may be lost if the server restarts.";
+  }
+
   // Step 6: Stream tokens smoothly over WebSocket
   const tokens = reply.match(/\S+\s*/g) || [reply];
   for (const chunk of tokens) {

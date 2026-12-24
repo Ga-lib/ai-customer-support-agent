@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HybridRAGIndex } from "../server/rag.js";
-import { SupportStore, visitorOwner } from "../server/store.js";
+import { PublicError, SupportStore, visitorOwner } from "../server/store.js";
 import { SEED_ARTICLES } from "../server/seed.js";
 import { executeTool } from "../server/tools.js";
 import { runSupportAgent } from "../server/agent.js";
@@ -150,6 +150,57 @@ test("nothing from an anonymous visitor is written to Firestore", async () => {
   assert.equal(db.size(), 0);
 });
 
+const firestoreDown = {
+  collection: () => {
+    const fail = async () => {
+      throw new Error("unavailable");
+    };
+    return { doc: () => ({ get: fail, set: fail }), where: () => ({ limit: () => ({ get: fail }) }) };
+  },
+  runTransaction: async () => {
+    throw new Error("unavailable");
+  },
+};
+
+test("an article is never reported as saved when Firestore is down", async () => {
+  const store = new SupportStore({ db: firestoreDown, firebaseConfig: null });
+  const article = { title: "Note", category: "Billing", content: "Long enough text" };
+  await assert.rejects(store.createArticle(article, "alice"), (err) => err instanceof PublicError && err.status === 503);
+  await assert.rejects(store.listArticles({ ownerId: "alice" }), { status: 503 });
+  await assert.rejects(store.updateTicket("TKT-12345678", { status: "resolved" }, "alice"), { status: 503 });
+});
+
+test("a handoff survives a Firestore outage, says so, and is saved on the next change", async () => {
+  const store = new SupportStore({ db: firestoreDown, firebaseConfig: null });
+  const { ticket, content } = await runSupportAgent({
+    message: "I was charged twice and both charges settled!",
+    conversationId: "conv-outage",
+    ownerId: "alice",
+    store,
+    ragIndex: new HybridRAGIndex(SEED_ARTICLES),
+    streamDelayMs: 0,
+  });
+  assert.match(content, /could not be saved to your account/);
+
+  store.db = fakeFirestore();
+  await store.updateTicket(ticket.id, { status: "in_progress" }, "alice");
+  assert.equal(store.db.size(), 1);
+  assert.equal((await store.listTickets({ ownerId: "alice" })).filter((t) => t.id === ticket.id).length, 1);
+});
+
+test("a rejected sign-in token is an error, not an anonymous visitor", async () => {
+  const adminAuth = {
+    verifyIdToken: async (token) => {
+      if (token === "good") return { uid: "alice" };
+      throw Object.assign(new Error("expired"), { code: "auth/id-token-expired" });
+    },
+  };
+  const store = new SupportStore({ adminAuth, firebaseConfig: null });
+  assert.equal(await store.verifyToken(undefined), null);
+  assert.equal((await store.verifyToken("Bearer good")).uid, "alice");
+  await assert.rejects(store.verifyToken("Bearer old"), { status: 401 });
+});
+
 function fakeFirestore() {
   const docs = new Map();
   const snapshot = (key) => ({
@@ -159,6 +210,7 @@ function fakeFirestore() {
   });
   return {
     size: () => docs.size,
+    runTransaction: (run) => run({ get: (ref) => ref.get(), set: (ref, value) => ref.set(value) }),
     collection: (name) => ({
       doc: (id) => ({
         get: async () => snapshot(`${name}/${id}`),

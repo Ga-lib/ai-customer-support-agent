@@ -5,7 +5,7 @@ import type { SupportTicket } from "../types";
 interface EscalationsViewProps {
   tickets: SupportTicket[];
   onUpdateStatus: (ticketId: string, status: SupportTicket["status"]) => Promise<void>;
-  onSendReply: (ticketId: string, body: string) => Promise<void>;
+  onSendReply: (ticketId: string, body: string) => Promise<boolean>;
 }
 
 export const EscalationsView: React.FC<EscalationsViewProps> = ({
@@ -30,8 +30,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
     if (!active || !replyText.trim()) return;
     setSending(true);
     try {
-      await onSendReply(active.id, replyText.trim());
-      setReplyText("");
+      if (await onSendReply(active.id, replyText.trim())) setReplyText("");
     } finally {
       setSending(false);
     }

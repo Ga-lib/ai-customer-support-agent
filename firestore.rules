@@ -1,143 +1,21 @@
 rules_version = '2';
 
-// Assumed Data Model:
-// Collection kb_articles/{articleId} -> id, ownerId (immutable), title, category, summary (opt), content, tags (opt list <= 15), isSeed (opt bool immutable), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
-// Collection conversations/{conversationId} -> id, ownerId (immutable), title, status, messages (list <= 200), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
-// Collection tickets/{ticketId} -> id, ownerId (immutable), conversationId (opt immutable), orderId (opt immutable), subject, category (enum), priority (enum), status (enum), reason (opt), summary (non-empty), recommendedAction (opt), sources (opt list <= 20), replies (opt list <= 100), isSeed (opt bool immutable), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
-//
-// Access Matrix:
-// kb_articles -> get/list/create/update/delete: authenticated owner only (ownerId == request.auth.uid)
-// conversations -> get/list/create/update/delete: authenticated owner only (ownerId == request.auth.uid)
-// tickets -> get/list/create/update/delete: authenticated owner only (ownerId == request.auth.uid)
+// The browser never talks to Firestore. The server checks the sign-in token, validates every
+// field, and writes through the Admin SDK, which these rules do not apply to.
+// So nobody may write from a client, and an account may read its own documents only.
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    function isAuthenticated() {
-      return request.auth != null;
-    }
-
-    function isOwner(ownerId) {
-      return isAuthenticated() && request.auth.uid == ownerId;
-    }
-
-    function hasRequiredFields(fields) {
-      return request.resource.data.keys().hasAll(fields);
-    }
-
-    function hasOnlyAllowedFields(fields) {
-      return request.resource.data.keys().hasOnly(fields);
-    }
-
-    function areImmutableFieldsUnchanged(fields) {
-      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 120 && id.matches("^[a-zA-Z0-9_-]+$");
-    }
-
-    function isValidOrderId(val) {
-      return val is string && (val == '' || val.matches("^[A-Z0-9-]{3,64}$"));
-    }
-
-    function isValidTimestampStr(val) {
-      return val is string
-        && val.size() >= 20
-        && val.size() <= 30
-        && val.matches("^(20\\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d([.]\\d{1,6})?Z$");
-    }
-
-    function isValidArticle(data) {
-      return hasRequiredFields(['id', 'ownerId', 'title', 'category', 'content', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['id', 'ownerId', 'title', 'category', 'summary', 'content', 'tags', 'isSeed', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.title is string && data.title.size() >= 3 && data.title.size() <= 180
-        && data.category is string && data.category in ['Shipping', 'Returns', 'Billing', 'Account', 'Technical', 'Security']
-        && (!('summary' in data) || (data.summary is string && data.summary.size() <= 400))
-        && data.content is string && data.content.size() >= 10 && data.content.size() <= 12000
-        && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
-        && (!('isSeed' in data) || data.isSeed is bool)
-        && isValidTimestampStr(data.createdAt)
-        && isValidTimestampStr(data.updatedAt);
-    }
-
-    function isValidConversation(data) {
-      return hasRequiredFields(['id', 'ownerId', 'title', 'status', 'messages', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['id', 'ownerId', 'title', 'status', 'messages', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && data.title is string && data.title.size() >= 1 && data.title.size() <= 180
-        && data.status is string && data.status in ['active', 'escalated', 'resolved']
-        && data.messages is list && data.messages.size() <= 200
-        && isValidTimestampStr(data.createdAt)
-        && isValidTimestampStr(data.updatedAt);
-    }
-
-    function isValidTicket(data) {
-      return hasRequiredFields(['id', 'ownerId', 'subject', 'category', 'priority', 'status', 'summary', 'createdAt', 'updatedAt'])
-        && hasOnlyAllowedFields(['id', 'ownerId', 'conversationId', 'orderId', 'subject', 'category', 'priority', 'status', 'reason', 'summary', 'recommendedAction', 'sources', 'replies', 'isSeed', 'createdAt', 'updatedAt'])
-        && isValidId(data.id)
-        && data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128
-        && (!('conversationId' in data) || isValidId(data.conversationId))
-        && (!('orderId' in data) || isValidOrderId(data.orderId))
-        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 180
-        && data.category is string && data.category in ['Shipping', 'Returns', 'Billing', 'Account', 'Technical', 'Security', 'General']
-        && data.priority is string && data.priority in ['normal', 'high', 'urgent']
-        && data.status is string && data.status in ['open', 'in_progress', 'resolved']
-        && (!('reason' in data) || (data.reason is string && data.reason.size() <= 400))
-        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 2000
-        && (!('recommendedAction' in data) || (data.recommendedAction is string && data.recommendedAction.size() <= 600))
-        && (!('sources' in data) || (data.sources is list && data.sources.size() <= 20))
-        && (!('replies' in data) || (data.replies is list && data.replies.size() <= 100))
-        && (!('isSeed' in data) || data.isSeed is bool)
-        && isValidTimestampStr(data.createdAt)
-        && isValidTimestampStr(data.updatedAt);
+    function ownsDocument() {
+      return request.auth != null && resource != null && resource.data.ownerId == request.auth.uid;
     }
 
     match /kb_articles/{articleId} {
-      allow get: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
-      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
-      allow create: if isAuthenticated()
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.id == articleId
-        && (!('isSeed' in request.resource.data) || request.resource.data.isSeed == false)
-        && isValidArticle(request.resource.data);
-      allow update: if isOwner(resource.data.ownerId)
-        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt', 'isSeed'])
-        && isValidArticle(request.resource.data);
-      allow delete: if isOwner(resource.data.ownerId);
-    }
-
-    match /conversations/{conversationId} {
-      allow get: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
-      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
-      allow create: if isAuthenticated()
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.id == conversationId
-        && isValidConversation(request.resource.data);
-      allow update: if isOwner(resource.data.ownerId)
-        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt'])
-        && isValidConversation(request.resource.data);
-      allow delete: if isOwner(resource.data.ownerId);
+      allow read: if ownsDocument();
     }
 
     match /tickets/{ticketId} {
-      allow get: if isAuthenticated() && resource != null && resource.data.ownerId == request.auth.uid;
-      allow list: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
-      allow create: if isAuthenticated()
-        && request.resource.data.ownerId == request.auth.uid
-        && request.resource.data.id == ticketId
-        && (!('isSeed' in request.resource.data) || request.resource.data.isSeed == false)
-        && isValidTicket(request.resource.data);
-      allow update: if isOwner(resource.data.ownerId)
-        && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt', 'isSeed', 'conversationId', 'orderId'])
-        && isValidTicket(request.resource.data);
-      allow delete: if isOwner(resource.data.ownerId);
-    }
-
-    match /{document=**} {
-      allow read, write: if false;
+      allow read: if ownsDocument();
     }
   }
 }

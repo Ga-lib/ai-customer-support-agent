@@ -1,0 +1,130 @@
+// Signed-in flow and security rules against the local Firebase emulators: npm run test:emulators
+import test, { after, before } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { once } from "node:events";
+
+const { FIRESTORE_EMULATOR_HOST, FIREBASE_AUTH_EMULATOR_HOST } = process.env;
+if (!FIRESTORE_EMULATOR_HOST || !FIREBASE_AUTH_EMULATOR_HOST) {
+  throw new Error("Run this with: npm run test:emulators. It must never touch the real project.");
+}
+
+const { server, store } = await import("../../server/index.js");
+const { SupportStore } = await import("../../server/store.js");
+const { projectId, firestoreDatabaseId } = JSON.parse(fs.readFileSync("firebase-applet-config.json", "utf8"));
+
+let base;
+let alice;
+let bob;
+
+/** Signs in through the emulated Google provider. */
+async function googleSignIn(name) {
+  const claims = JSON.stringify({ sub: name, email: `${name}@example.com`, email_verified: true });
+  const res = await fetch(
+    `http://${FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=demo`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        postBody: `id_token=${encodeURIComponent(claims)}&providerId=google.com`,
+        requestUri: "http://localhost",
+        returnSecureToken: true,
+      }),
+    }
+  );
+  const { idToken, localId } = await res.json();
+  assert.ok(idToken, "the auth emulator returned no token");
+  return { token: idToken, uid: localId };
+}
+
+before(async () => {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  base = `http://127.0.0.1:${server.address().port}/api`;
+  alice = await googleSignIn("alice");
+  bob = await googleSignIn("bob");
+});
+
+after(() => {
+  server.closeAllConnections();
+  server.close();
+});
+
+async function call(url, account, method = "GET", body) {
+  const res = await fetch(url, {
+    method,
+    headers: {
+      "Content-Type": "application/json",
+      ...(account ? { Authorization: `Bearer ${account.token}` } : {}),
+    },
+    body: body && JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+const api = (account, path, method, body) => call(base + path, account, method, body);
+
+/** Straight to Firestore, the way a browser or a script with a stolen config would. */
+const firestore = (account, path, method, body) =>
+  call(
+    `http://${FIRESTORE_EMULATOR_HOST}/v1/projects/${projectId}/databases/${firestoreDatabaseId}/documents${path}`,
+    account,
+    method,
+    body
+  );
+
+const ARTICLE = {
+  title: "Zeppelin courier plan",
+  category: "Shipping",
+  content: "Zeppelin couriers fly parcels on Fridays only.",
+};
+
+test("a signed-in article is saved, private, searchable and deletable", async () => {
+  const { status, body } = await api(alice, "/kb", "POST", ARTICLE);
+  assert.equal(status, 201);
+  const { id } = body.article;
+
+  const restarted = new SupportStore();
+  assert.ok((await restarted.listArticles({ ownerId: alice.uid })).some((a) => a.id === id));
+  assert.ok((await api(alice, "/kb/search?q=zeppelin")).body.results.some((r) => r.articleId === id));
+  assert.ok(!(await api(bob, "/kb")).body.articles.some((a) => a.id === id));
+
+  assert.equal((await api(bob, `/kb/${id}`, "DELETE")).status, 404);
+  assert.equal((await api(alice, `/kb/${id}`, "DELETE")).status, 200);
+  assert.ok(!(await restarted.listArticles({ ownerId: alice.uid })).some((a) => a.id === id));
+});
+
+test("a signed-in ticket survives a restart and keeps replies sent at the same moment", async () => {
+  const chat = await api(alice, "/chat", "POST", { message: "I was charged twice and both charges settled!" });
+  const { ticket, content } = chat.body.message;
+  assert.doesNotMatch(content, /could not be saved/);
+  assert.ok(!store.isUnsaved(ticket.id, alice.uid));
+
+  const replies = ["one", "two", "three"];
+  await Promise.all(replies.map((body) => api(alice, `/tickets/${ticket.id}/reply`, "POST", { body })));
+  assert.equal((await api(alice, `/tickets/${ticket.id}`, "PATCH", { status: "resolved" })).status, 200);
+  assert.equal((await api(bob, `/tickets/${ticket.id}`, "PATCH", { status: "open" })).status, 404);
+
+  const saved = (await new SupportStore().listTickets({ ownerId: alice.uid })).find((t) => t.id === ticket.id);
+  assert.equal(saved.status, "resolved");
+  assert.deepEqual(saved.replies.map((r) => r.body).sort(), [...replies].sort());
+});
+
+test("rules let an account read its own documents and nothing else", async () => {
+  const { id } = (await api(alice, "/kb", "POST", ARTICLE)).body.article;
+  const doc = `/kb_articles/${id}`;
+  assert.equal((await firestore(alice, doc)).status, 200);
+  assert.equal((await firestore(bob, doc)).status, 403);
+  assert.equal((await firestore(null, doc)).status, 403);
+  assert.equal((await firestore(alice, "/kb_articles")).status, 403);
+  assert.equal((await firestore(alice, "/anything/else")).status, 403);
+});
+
+test("rules block every direct write, even by the owner", async () => {
+  const { id } = (await api(alice, "/kb", "POST", ARTICLE)).body.article;
+  const fields = { ownerId: { stringValue: alice.uid }, title: { stringValue: "Direct write" } };
+  for (const collection of ["kb_articles", "tickets", "conversations"]) {
+    assert.equal((await firestore(alice, `/${collection}?documentId=x1`, "POST", { fields })).status, 403);
+  }
+  assert.equal((await firestore(alice, `/kb_articles/${id}`, "PATCH", { fields })).status, 403);
+  assert.equal((await firestore(alice, `/kb_articles/${id}`, "DELETE")).status, 403);
+});

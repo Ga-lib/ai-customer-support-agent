@@ -6,7 +6,7 @@ import { pathToFileURL } from "node:url";
 import express from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import { z } from "zod";
-import { SupportStore, visitorOwner } from "./store.js";
+import { PublicError, SupportStore, visitorOwner } from "./store.js";
 import { HybridRAGIndex } from "./rag.js";
 import { runSupportAgent } from "./agent.js";
 import { resolveLLMConfig } from "./llm.js";
@@ -70,9 +70,11 @@ const ArticleSchema = z.object({
   tags: z.array(z.string().trim().min(1).max(32)).max(15).optional(),
 });
 
+const CONVERSATION_ID = /^[a-zA-Z0-9_-]{3,80}$/;
+
 const ChatSchema = z.object({
   message: z.string().trim().min(1).max(2000),
-  conversationId: z.string().trim().max(120).optional(),
+  conversationId: z.string().trim().regex(CONVERSATION_ID).optional(),
 });
 
 const TicketPatchSchema = z.object({
@@ -113,7 +115,8 @@ const ownerOf = (req) => resolveOwner(req.headers.authorization, req.headers["x-
 
 /** Search index with the sample articles and this owner's own articles, never anyone else's. */
 async function indexFor(ownerId) {
-  const articles = await store.listArticles({ ownerId });
+  // Chat still answers from the sample articles while Firestore is down.
+  const articles = await store.listArticles({ ownerId }).catch(() => store.seedArticles);
   return articles.length === store.seedArticles.length ? publicIndex : new HybridRAGIndex(articles);
 }
 
@@ -254,11 +257,19 @@ if (fs.existsSync(distDir)) {
   });
 }
 
+// Every failed API call gets a short JSON answer, never a stack trace.
+app.use("/api", (_req, res) => res.status(404).json({ error: "Not found." }));
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status === 500) console.error("Request failed:", err);
+  const message = err instanceof PublicError ? err.message : status < 500 ? "Bad request." : "Something went wrong.";
+  return res.status(status).json({ error: message });
+});
+
 // Create HTTP + WebSocket server
 const server = http.createServer(app);
 const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
-
-const CONVERSATION_ID = /^[a-zA-Z0-9_-]{3,80}$/;
 
 wss.on("connection", (ws, req) => {
   const address = socketAddress(req);
@@ -267,6 +278,7 @@ wss.on("connection", (ws, req) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
   };
   let busy = false;
+  let joins = 0;
 
   wsClients.set(ws, session);
   ws.on("close", () => wsClients.delete(ws));
@@ -311,12 +323,15 @@ wss.on("connection", (ws, req) => {
       busy = true;
     }
 
+    joins += 1;
+    const join = joins;
     try {
       const { ownerId } = await resolveOwner(
         typeof payload.idToken === "string" ? `Bearer ${payload.idToken.trim()}` : "",
         payload.visitorId
       );
-      session.ownerId = ownerId;
+      // Checking a token takes time: a sign-out sent meanwhile must not be undone by an older join.
+      if (join === joins) session.ownerId = ownerId;
       if (CONVERSATION_ID.test(String(payload.conversationId || ""))) {
         session.conversationId = payload.conversationId;
       }
@@ -336,15 +351,17 @@ wss.on("connection", (ws, req) => {
       });
       if (result.ticket) sendToOwner(ownerId, { type: "ticket.created", ticket: result.ticket });
     } catch (err) {
-      console.error("Agent error:", err);
-      send({ type: "error", error: "Unable to process message right now." });
+      const known = err instanceof PublicError;
+      if (!known) console.error("Agent error:", err);
+      if (known && join === joins) session.ownerId = null;
+      send({ type: "error", error: known ? err.message : "Unable to process message right now." });
     } finally {
       if (payload.type === "chat.send") busy = false;
     }
   });
 });
 
-export { server };
+export { server, store };
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   server.listen(PORT, HOST, () => {

@@ -18,21 +18,6 @@
       },
       "required": ["id", "ownerId", "title", "category", "content", "createdAt", "updatedAt"]
     },
-    "Conversation": {
-      "title": "Conversation",
-      "description": "User-owned support conversation history with tool traces and citations",
-      "type": "object",
-      "properties": {
-        "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9_-]+$" },
-        "ownerId": { "type": "string", "maxLength": 128 },
-        "title": { "type": "string", "maxLength": 180 },
-        "status": { "type": "string", "maxLength": 32 },
-        "messages": { "type": "array", "maxItems": 200 },
-        "createdAt": { "type": "string", "maxLength": 30 },
-        "updatedAt": { "type": "string", "maxLength": 30 }
-      },
-      "required": ["id", "ownerId", "title", "status", "messages", "createdAt", "updatedAt"]
-    },
     "SupportTicket": {
       "title": "SupportTicket",
       "description": "User-owned human escalation ticket with prepared handoff brief",
@@ -62,10 +47,6 @@
     "/kb_articles/{articleId}": {
       "schema": "KnowledgeArticle",
       "description": "Custom knowledge base articles scoped strictly to each authenticated owner"
-    },
-    "/conversations/{conversationId}": {
-      "schema": "Conversation",
-      "description": "Saved support conversations scoped strictly to each authenticated owner"
     },
     "/tickets/{ticketId}": {
       "schema": "SupportTicket",

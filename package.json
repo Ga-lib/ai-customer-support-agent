@@ -10,6 +10,7 @@
     "build": "tsc --noEmit && vite build",
     "start": "node server/index.js",
     "test": "node --test tests/*.test.js",
+    "test:emulators": "npx --yes firebase-tools@16.0.1 emulators:exec --only auth,firestore --project complete-outpost-qtpdm \"node --test tests/emulator/signed-in.test.js\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
