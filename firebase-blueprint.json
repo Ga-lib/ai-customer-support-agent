@@ -1,0 +1,73 @@
+{
+  "entities": {
+    "KnowledgeArticle": {
+      "title": "KnowledgeArticle",
+      "description": "User-owned company documentation article indexed for retrieval-augmented answers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 60 },
+        "summary": { "type": "string", "maxLength": 400 },
+        "content": { "type": "string", "maxLength": 12000 },
+        "tags": { "type": "array", "maxItems": 15 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "title", "category", "content", "createdAt", "updatedAt"]
+    },
+    "Conversation": {
+      "title": "Conversation",
+      "description": "User-owned support conversation history with tool traces and citations",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 180 },
+        "status": { "type": "string", "maxLength": 32 },
+        "messages": { "type": "array", "maxItems": 200 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "title", "status", "messages", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "User-owned human escalation ticket with prepared handoff brief",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9_-]+$" },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "conversationId": { "type": "string", "maxLength": 120 },
+        "orderId": { "type": "string", "maxLength": 64 },
+        "subject": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "maxLength": 60 },
+        "priority": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 24 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "recommendedAction": { "type": "string", "maxLength": 600 },
+        "sources": { "type": "array", "maxItems": 20 },
+        "replies": { "type": "array", "maxItems": 100 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "ownerId", "subject", "category", "priority", "status", "summary", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/kb_articles/{articleId}": {
+      "schema": "KnowledgeArticle",
+      "description": "Custom knowledge base articles scoped strictly to each authenticated owner"
+    },
+    "/conversations/{conversationId}": {
+      "schema": "Conversation",
+      "description": "Saved support conversations scoped strictly to each authenticated owner"
+    },
+    "/tickets/{ticketId}": {
+      "schema": "SupportTicket",
+      "description": "Escalated support tickets scoped strictly to each authenticated owner"
+    }
+  }
+}

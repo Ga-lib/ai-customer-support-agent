@@ -1,0 +1,70 @@
+# SupportPilot — AI Customer Support Agent
+
+A real-time customer support agent that answers questions from company documentation, searches a live knowledge base, executes multi-step order and policy tool calls, and escalates complex issues to human specialists over WebSockets.
+
+**[Open the live demo](https://supportpilot-362211684865.asia-south1.run.app)** — try any scenario immediately with no API key required.
+
+## What is in it
+
+- **Grounded documentation answers (RAG):** Hybrid chunked retrieval combining BM25, TF-IDF cosine similarity, and domain synonym expansion with inline numbered citations (`[1]`, `[2]`).
+- **Searchable knowledge base:** Category filters, full-text search, markdown reader, and live article creation/deletion that immediately re-indexes the retriever.
+- **Multi-step tool calling:** Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
+- **Policy guardrails:** Shipping address updates are allowed only while an order is `processing`. Shipped orders are blocked and routed for a carrier intercept. Refund eligibility enforces 30-day standard, 45-day Plus, and 90-day defective windows.
+- **Human escalation queue:** Automatically detects security incidents, settled duplicate charges, frustration, explicit handoff requests, and undocumented queries, packaging a structured brief, recommended action, and SLA target.
+- **Real-time WebSocket chat:** Streams thinking indicators, tool events, source excerpts, token output, and live specialist replies back into the customer thread.
+- **Optional external LLM provider:** Works immediately with zero API key using the built-in grounded engine, and upgrades cleanly when an OpenAI-compatible free endpoint (`LLM_API_KEY`) is configured.
+
+## Architecture
+
+```
+Browser (React 19 + TypeScript + Vite)
+   │  REST (/api/*) + WebSocket (/ws)
+   ▼
+Node.js Server (Express 5 + ws)
+   ├── Hybrid RAG Retriever (server/rag.js)
+   ├── Tool Orchestrator & Guardrails (server/tools.js, server/agent.js)
+   ├── Optional OpenAI-compatible Adapter (server/llm.js)
+   └── Workspace Store (server/store.js — Firestore + sample workspace)
+```
+
+## Sample scenarios to try
+
+| Scenario | Prompt |
+| :--- | :--- |
+| Multi-step refund check | `Can I return order NC-1088 for a refund? Please check the policy and calculate what I'd get back.` |
+| Allowed tool mutation | `Update the shipping address on order NC-1042 to House 28, Road 11, Banani, Dhaka 1213.` |
+| Blocked mutation + escalation | `I need to change the delivery address for order NC-1104 right away.` |
+| 90-day defective policy | `My webcam in order NC-1120 stopped focusing. It's been over 30 days—am I still eligible?` |
+| Urgent billing handoff | `I was charged twice on my card and both charges settled! Please connect me with a human specialist.` |
+| Grounded docs Q&A | `How do webhook signatures and retry backoffs work for the Merchant API?` |
+
+## Configuration
+
+| Variable | Required | Default | Purpose |
+| :--- | :--- | :--- | :--- |
+| `PORT` | No | `8080` | HTTP and WebSocket port |
+| `LLM_API_KEY` | No | *(empty)* | Optional OpenAI-compatible API key (e.g., Groq free tier) |
+| `LLM_BASE_URL` | No | `https://api.groq.com/openai/v1` | OpenAI-compatible base URL |
+| `LLM_MODEL` | No | `llama-3.3-70b-versatile` | Model identifier when `LLM_API_KEY` is set |
+| `FIRESTORE_DATABASE_ID` | No | `support-agent-db` | Named Firestore database identifier |
+
+## Run locally
+
+```bash
+npm install
+npm run build
+npm start
+```
+
+Open `http://localhost:8080`.
+
+## Run tests
+
+```bash
+npm test
+npm run typecheck
+```
+
+## License
+
+MIT — see [LICENSE](LICENSE).
