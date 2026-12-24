@@ -74,6 +74,8 @@ async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> 
         ...(token ? { Authorization: `Bearer ${token}` } : { "X-Visitor-Id": VISITOR_ID }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch(() => {
+      throw new Error("Could not reach the server. Check your connection and try again.");
     });
   };
   let res = await send(false);

@@ -77,7 +77,7 @@ Open `http://localhost:8080`.
 ```bash
 npm test
 npm run typecheck
-npm run test:emulators   # signed-in flow and security rules, needs Java 21+
+npm run test:emulators   # signed-in flow and security rules, needs Java 25+
 ```
 
 `test:emulators` signs in through an emulated Google account and checks saving, restarts, privacy and rules on local emulators. It never touches the real project.
