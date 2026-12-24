@@ -5,6 +5,7 @@ import { SupportStore } from "../server/store.js";
 import { SEED_ARTICLES } from "../server/seed.js";
 import { executeTool } from "../server/tools.js";
 import { runSupportAgent } from "../server/agent.js";
+import { resolveLLMConfig } from "../server/llm.js";
 
 test("RAG retrieves relevant policy passages with citations", () => {
   const index = new HybridRAGIndex(SEED_ARTICLES);
@@ -111,4 +112,18 @@ test("agent updates processing order address in one multi-step flow", async () =
   assert.ok(result.toolTrace.some((t) => t.name === "lookup_order"));
   assert.ok(result.toolTrace.some((t) => t.name === "update_shipping_address" && t.ok));
   assert.match(result.content, /77 Lake View/);
+});
+
+test("resolveLLMConfig detects optional free LLM providers safely", () => {
+  assert.equal(resolveLLMConfig({}), null);
+  const groq = resolveLLMConfig({ GROQ_API_KEY: "test-groq" });
+  assert.equal(groq?.provider, "groq");
+  assert.match(groq?.baseUrl || "", /groq\.com/);
+  const openrouter = resolveLLMConfig({ OPENROUTER_API_KEY: "test-or" });
+  assert.equal(openrouter?.provider, "openrouter");
+  assert.match(openrouter?.baseUrl || "", /openrouter\.ai/);
+  const custom = resolveLLMConfig({ LLM_API_KEY: "test-custom", LLM_BASE_URL: "https://example.com/v1/", LLM_MODEL: "m1" });
+  assert.equal(custom?.provider, "custom");
+  assert.equal(custom?.baseUrl, "https://example.com/v1");
+  assert.equal(custom?.model, "m1");
 });

@@ -12,8 +12,9 @@
         "summary": { "type": "string", "maxLength": 400 },
         "content": { "type": "string", "maxLength": 12000 },
         "tags": { "type": "array", "maxItems": 15 },
-        "createdAt": { "type": "string", "maxLength": 40 },
-        "updatedAt": { "type": "string", "maxLength": 40 }
+        "isSeed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 30 }
       },
       "required": ["id", "ownerId", "title", "category", "content", "createdAt", "updatedAt"]
     },
@@ -27,8 +28,8 @@
         "title": { "type": "string", "maxLength": 180 },
         "status": { "type": "string", "maxLength": 32 },
         "messages": { "type": "array", "maxItems": 200 },
-        "createdAt": { "type": "string", "maxLength": 40 },
-        "updatedAt": { "type": "string", "maxLength": 40 }
+        "createdAt": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 30 }
       },
       "required": ["id", "ownerId", "title", "status", "messages", "createdAt", "updatedAt"]
     },
@@ -50,8 +51,9 @@
         "recommendedAction": { "type": "string", "maxLength": 600 },
         "sources": { "type": "array", "maxItems": 20 },
         "replies": { "type": "array", "maxItems": 100 },
-        "createdAt": { "type": "string", "maxLength": 40 },
-        "updatedAt": { "type": "string", "maxLength": 40 }
+        "isSeed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 30 },
+        "updatedAt": { "type": "string", "maxLength": 30 }
       },
       "required": ["id", "ownerId", "subject", "category", "priority", "status", "summary", "createdAt", "updatedAt"]
     }

@@ -1,14 +1,40 @@
 /**
  * Optional external OpenAI-compatible LLM synthesizer.
- * When LLM_API_KEY is not configured (default free deployment), returns null
- * so the grounded deterministic orchestrator handles the reply directly.
+ * Supports LLM_API_KEY (custom base URL), GROQ_API_KEY (Groq free tier),
+ * or OPENROUTER_API_KEY (OpenRouter free tier). Returns null when no key
+ * is configured so the built-in grounded engine responds with zero API key.
  */
-export async function synthesizeWithLLM({ question, sources, toolResults, escalated }) {
-  const apiKey = process.env.LLM_API_KEY?.trim();
-  if (!apiKey) return null;
+export function resolveLLMConfig(env = process.env) {
+  if (env.LLM_API_KEY?.trim()) {
+    return {
+      provider: "custom",
+      apiKey: env.LLM_API_KEY.trim(),
+      baseUrl: (env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, ""),
+      model: env.LLM_MODEL || "llama-3.3-70b-versatile",
+    };
+  }
+  if (env.GROQ_API_KEY?.trim()) {
+    return {
+      provider: "groq",
+      apiKey: env.GROQ_API_KEY.trim(),
+      baseUrl: (env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, ""),
+      model: env.LLM_MODEL || "llama-3.3-70b-versatile",
+    };
+  }
+  if (env.OPENROUTER_API_KEY?.trim()) {
+    return {
+      provider: "openrouter",
+      apiKey: env.OPENROUTER_API_KEY.trim(),
+      baseUrl: (env.LLM_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, ""),
+      model: env.LLM_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+    };
+  }
+  return null;
+}
 
-  const baseUrl = (process.env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
-  const model = process.env.LLM_MODEL || "llama-3.3-70b-versatile";
+export async function synthesizeWithLLM({ question, sources, toolResults, escalated }) {
+  const cfg = resolveLLMConfig();
+  if (!cfg) return null;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 12000);
@@ -25,14 +51,14 @@ export async function synthesizeWithLLM({ question, sources, toolResults, escala
       escalated ? "\nNote: A human escalation ticket was created." : "",
     ].join("\n");
 
-    const response = await fetch(`${baseUrl}/chat/completions`, {
+    const response = await fetch(`${cfg.baseUrl}/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
+        Authorization: `Bearer ${cfg.apiKey}`,
       },
       body: JSON.stringify({
-        model,
+        model: cfg.model,
         temperature: 0.2,
         max_tokens: 550,
         messages: [

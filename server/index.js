@@ -7,6 +7,7 @@ import { z } from "zod";
 import { SupportStore } from "./store.js";
 import { HybridRAGIndex } from "./rag.js";
 import { runSupportAgent } from "./agent.js";
+import { resolveLLMConfig } from "./llm.js";
 import { QUICK_PROMPTS } from "./seed.js";
 
 const PORT = Number(process.env.PORT || 8080);
@@ -130,11 +131,13 @@ app.get("/api/health", (_req, res) => {
 });
 
 app.get("/api/config", (_req, res) => {
+  const llm = resolveLLMConfig();
   res.json({
     appName: "SupportPilot",
     quickPrompts: QUICK_PROMPTS,
-    llmEnabled: Boolean(process.env.LLM_API_KEY?.trim()),
-    llmModel: process.env.LLM_API_KEY?.trim() ? process.env.LLM_MODEL || "llama-3.3-70b-versatile" : "grounded-hybrid-rag",
+    llmEnabled: Boolean(llm),
+    llmProvider: llm ? llm.provider : "local",
+    llmModel: llm ? llm.model : "grounded-hybrid-rag",
     firebaseConfigured: Boolean(store.firebaseConfig?.apiKey && store.firebaseConfig?.projectId),
   });
 });

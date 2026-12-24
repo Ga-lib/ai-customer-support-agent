@@ -2,7 +2,7 @@
 
 A real-time customer support agent that answers questions from company documentation, searches a live knowledge base, executes multi-step order and policy tool calls, and escalates complex issues to human specialists over WebSockets.
 
-**[Open the live demo](https://supportpilot-362211684865.asia-south1.run.app)** — try any scenario immediately with no API key required.
+**[Open the live demo](https://supportpilot-agent.cloud.run)** — try any scenario immediately with no API key required.
 
 ## What is in it
 
@@ -43,9 +43,11 @@ Node.js Server (Express 5 + ws)
 | Variable | Required | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | `PORT` | No | `8080` | HTTP and WebSocket port |
-| `LLM_API_KEY` | No | *(empty)* | Optional OpenAI-compatible API key (e.g., Groq free tier) |
-| `LLM_BASE_URL` | No | `https://api.groq.com/openai/v1` | OpenAI-compatible base URL |
-| `LLM_MODEL` | No | `llama-3.3-70b-versatile` | Model identifier when `LLM_API_KEY` is set |
+| `LLM_API_KEY` | No | *(empty)* | Optional OpenAI-compatible API key |
+| `GROQ_API_KEY` | No | *(empty)* | Optional Groq free-tier API key |
+| `OPENROUTER_API_KEY` | No | *(empty)* | Optional OpenRouter free-tier API key |
+| `LLM_BASE_URL` | No | *(auto)* | Optional override for OpenAI-compatible base URL |
+| `LLM_MODEL` | No | *(auto)* | Optional model identifier override |
 | `FIRESTORE_DATABASE_ID` | No | `support-agent-db` | Named Firestore database identifier |
 
 ## Run locally

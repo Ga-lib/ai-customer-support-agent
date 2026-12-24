@@ -5,6 +5,7 @@ import { initializeApp, getApps, applicationDefault } from "firebase-admin/app";
 import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { SEED_ARTICLES, SEED_ORDERS, SEED_TICKETS } from "./seed.js";
+import { resolveLLMConfig } from "./llm.js";
 
 function loadFirebaseConfig() {
   const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
@@ -200,8 +201,8 @@ export class SupportStore {
       category: data.category || "General",
       priority: data.priority || "high",
       status: "open",
-      reason: data.reason || "",
-      summary: data.summary || "",
+      reason: data.reason || "Escalated for specialist review.",
+      summary: (data.summary && String(data.summary).trim()) || "Escalated support request.",
       recommendedAction: data.recommendedAction || "",
       sources: Array.isArray(data.sources) ? data.sources : [],
       replies: [],
@@ -281,7 +282,7 @@ export class SupportStore {
       openEscalations: openTickets,
       totalTickets: tickets.length,
       resolvedTickets,
-      llmEnabled: Boolean(process.env.LLM_API_KEY?.trim()),
+      llmEnabled: Boolean(resolveLLMConfig()),
       persistenceMode: this.persistenceMode,
     };
   }
