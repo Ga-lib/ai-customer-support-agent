@@ -1,9 +1,9 @@
 rules_version = '2';
 
 // Assumed Data Model:
-// Collection kb_articles/{articleId} -> id, ownerId (immutable), title, category, summary (opt), content, tags (opt list <= 15), isSeed (opt false), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
+// Collection kb_articles/{articleId} -> id, ownerId (immutable), title, category, summary (opt), content, tags (opt list <= 15), isSeed (opt bool immutable), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
 // Collection conversations/{conversationId} -> id, ownerId (immutable), title, status, messages (list <= 200), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
-// Collection tickets/{ticketId} -> id, ownerId (immutable), conversationId (opt immutable), orderId (opt immutable), subject, category (enum), priority (enum), status (enum), reason (opt), summary (non-empty), recommendedAction (opt), sources (opt list <= 20), replies (opt list <= 100), isSeed (opt false), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
+// Collection tickets/{ticketId} -> id, ownerId (immutable), conversationId (opt immutable), orderId (opt immutable), subject, category (enum), priority (enum), status (enum), reason (opt), summary (non-empty), recommendedAction (opt), sources (opt list <= 20), replies (opt list <= 100), isSeed (opt bool immutable), createdAt (immutable ISO UTC), updatedAt (ISO UTC)
 //
 // Access Matrix:
 // kb_articles -> get/list/create/update/delete: authenticated owner only (ownerId == request.auth.uid)
@@ -44,7 +44,7 @@ service cloud.firestore {
       return val is string
         && val.size() >= 20
         && val.size() <= 30
-        && val.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}([.]\\d{1,3})?Z$");
+        && val.matches("^(20\\d{2})-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])T([01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d([.]\\d{1,6})?Z$");
     }
 
     function isValidArticle(data) {
@@ -57,7 +57,7 @@ service cloud.firestore {
         && (!('summary' in data) || (data.summary is string && data.summary.size() <= 400))
         && data.content is string && data.content.size() >= 10 && data.content.size() <= 12000
         && (!('tags' in data) || (data.tags is list && data.tags.size() <= 15))
-        && (!('isSeed' in data) || data.isSeed == false)
+        && (!('isSeed' in data) || data.isSeed is bool)
         && isValidTimestampStr(data.createdAt)
         && isValidTimestampStr(data.updatedAt);
     }
@@ -90,7 +90,7 @@ service cloud.firestore {
         && (!('recommendedAction' in data) || (data.recommendedAction is string && data.recommendedAction.size() <= 600))
         && (!('sources' in data) || (data.sources is list && data.sources.size() <= 20))
         && (!('replies' in data) || (data.replies is list && data.replies.size() <= 100))
-        && (!('isSeed' in data) || data.isSeed == false)
+        && (!('isSeed' in data) || data.isSeed is bool)
         && isValidTimestampStr(data.createdAt)
         && isValidTimestampStr(data.updatedAt);
     }
@@ -101,6 +101,7 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.id == articleId
+        && (!('isSeed' in request.resource.data) || request.resource.data.isSeed == false)
         && isValidArticle(request.resource.data);
       allow update: if isOwner(resource.data.ownerId)
         && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt', 'isSeed'])
@@ -127,6 +128,7 @@ service cloud.firestore {
       allow create: if isAuthenticated()
         && request.resource.data.ownerId == request.auth.uid
         && request.resource.data.id == ticketId
+        && (!('isSeed' in request.resource.data) || request.resource.data.isSeed == false)
         && isValidTicket(request.resource.data);
       allow update: if isOwner(resource.data.ownerId)
         && areImmutableFieldsUnchanged(['id', 'ownerId', 'createdAt', 'isSeed', 'conversationId', 'orderId'])
