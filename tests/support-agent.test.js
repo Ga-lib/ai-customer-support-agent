@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { HybridRAGIndex } from "../server/rag.js";
-import { SupportStore } from "../server/store.js";
+import { SupportStore, visitorOwner } from "../server/store.js";
 import { SEED_ARTICLES } from "../server/seed.js";
 import { executeTool } from "../server/tools.js";
 import { runSupportAgent } from "../server/agent.js";
@@ -33,20 +33,20 @@ test("RAG re-indexes newly added custom articles immediately", () => {
 test("check_refund_eligibility enforces standard, defective, and expired windows", async () => {
   const store = new SupportStore();
   const ragIndex = new HybridRAGIndex(SEED_ARTICLES);
-  const ctx = { store, ragIndex, now: new Date("2026-12-24T00:00:00Z") };
+  const ctx = { store, ragIndex };
 
-  // NC-1088: Plus member, delivered 2026-12-14 (10 days ago) -> eligible, $0 fee
+  // NC-1088: Plus member, delivered 10 days ago -> eligible, $0 fee
   const okRes = await executeTool("check_refund_eligibility", { orderId: "NC-1088" }, ctx);
   assert.equal(okRes.eligible, true);
   assert.equal(okRes.returnFee, 0);
   assert.equal(okRes.refundableAmount, 219);
 
-  // NC-0915: non-Plus, delivered 2026-10-18 (> 30 days ago) -> expired
+  // NC-0915: non-Plus, delivered 67 days ago -> expired
   const expiredRes = await executeTool("check_refund_eligibility", { orderId: "NC-0915" }, ctx);
   assert.equal(expiredRes.eligible, false);
   assert.equal(expiredRes.refundableAmount, 0);
 
-  // NC-1120: defective webcam delivered 2026-11-04 (50 days ago) -> eligible under 90-day coverage
+  // NC-1120: defective webcam delivered 50 days ago -> eligible under 90-day coverage
   const defRes = await executeTool("check_refund_eligibility", { orderId: "NC-1120", isDefective: true }, ctx);
   assert.equal(defRes.eligible, true);
   assert.equal(defRes.windowDays, 90);
@@ -127,3 +127,53 @@ test("resolveLLMConfig detects optional free LLM providers safely", () => {
   assert.equal(custom?.baseUrl, "https://example.com/v1");
   assert.equal(custom?.model, "m1");
 });
+
+test("signed-in tickets survive a restart and stay with their owner", async () => {
+  const db = fakeFirestore();
+  const before = new SupportStore({ db, firebaseConfig: null });
+  const ticket = await before.createTicket({ subject: "Refund", summary: "Private" }, "alice");
+
+  const after = new SupportStore({ db, firebaseConfig: null });
+  const other = await after.createTicket({ subject: "Other", summary: "Other" }, "bob");
+  assert.notEqual(other.id, ticket.id);
+  assert.equal(await after.updateTicket(ticket.id, { status: "resolved" }, "bob"), null);
+  assert.equal((await after.updateTicket(ticket.id, { status: "resolved" }, "alice")).status, "resolved");
+  assert.ok(!(await after.listTickets({ ownerId: "bob" })).some((t) => t.id === ticket.id));
+});
+
+test("nothing from an anonymous visitor is written to Firestore", async () => {
+  const db = fakeFirestore();
+  const store = new SupportStore({ db, firebaseConfig: null });
+  const visitor = visitorOwner("0b6c1d1e-5c1f-4b53-9d0e-1f2a3b4c5d6e");
+  await store.createTicket({ subject: "Hello", summary: "Hi" }, visitor);
+  await store.createArticle({ title: "Note", category: "Billing", content: "Long enough text" }, visitor);
+  assert.equal(db.size(), 0);
+});
+
+function fakeFirestore() {
+  const docs = new Map();
+  const snapshot = (key) => ({
+    id: key.split("/")[1],
+    exists: docs.has(key),
+    data: () => docs.get(key),
+  });
+  return {
+    size: () => docs.size,
+    collection: (name) => ({
+      doc: (id) => ({
+        get: async () => snapshot(`${name}/${id}`),
+        set: async (value) => void docs.set(`${name}/${id}`, value),
+        delete: async () => void docs.delete(`${name}/${id}`),
+      }),
+      where: (field, _op, value) => ({
+        limit: () => ({
+          get: async () => ({
+            docs: [...docs.keys()]
+              .filter((k) => k.startsWith(`${name}/`) && docs.get(k)[field] === value)
+              .map(snapshot),
+          }),
+        }),
+      }),
+    }),
+  };
+}

@@ -32,6 +32,20 @@ import type {
 type TabId = "chat" | "kb" | "escalations";
 type ConnectionState = "connecting" | "live" | "offline";
 
+/** Keeps an anonymous visitor's demo data apart from everyone else's. */
+function loadVisitorId(): string {
+  const fresh = crypto.randomUUID();
+  try {
+    const saved = localStorage.getItem("supportpilot-visitor");
+    if (saved) return saved;
+    localStorage.setItem("supportpilot-visitor", fresh);
+  } catch {
+    // Storage is blocked: the demo data lasts until the page is reloaded.
+  }
+  return fresh;
+}
+
+const VISITOR_ID = loadVisitorId();
 const CONVERSATION_ID = `conv-${Math.random().toString(36).slice(2, 10)}`;
 
 export function App() {
@@ -82,7 +96,7 @@ export function App() {
   }, []);
 
   const authHeaders = useCallback(async (): Promise<Record<string, string>> => {
-    if (!user) return { "Content-Type": "application/json" };
+    if (!user) return { "Content-Type": "application/json", "X-Visitor-Id": VISITOR_ID };
     const token = await user.getIdToken();
     return {
       "Content-Type": "application/json",
@@ -90,12 +104,30 @@ export function App() {
     };
   }, [user]);
 
+  const authHeadersRef = useRef(authHeaders);
+
+  // Tells the server whose live updates this tab should receive.
+  const joinSession = useCallback(async () => {
+    const idToken = await user?.getIdToken();
+    if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+    wsRef.current.send(
+      JSON.stringify({ type: "join", conversationId: CONVERSATION_ID, visitorId: VISITOR_ID, idToken })
+    );
+  }, [user]);
+  const joinSessionRef = useRef(joinSession);
+
+  useEffect(() => {
+    authHeadersRef.current = authHeaders;
+    joinSessionRef.current = joinSession;
+    void joinSession();
+  }, [authHeaders, joinSession]);
+
   const loadWorkspaceData = useCallback(async () => {
     const headers = await authHeaders();
     const [cfgRes, kbRes, ordRes, tktRes] = await Promise.all([
       fetch("/api/config"),
       fetch("/api/kb", { headers }),
-      fetch("/api/orders"),
+      fetch("/api/orders", { headers }),
       fetch("/api/tickets", { headers }),
     ]);
 
@@ -129,11 +161,12 @@ export function App() {
       if (closedByUnmount) return;
       setConnState("connecting");
       const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${proto}//${window.location.host}/ws?conversationId=${CONVERSATION_ID}`);
+      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
       wsRef.current = ws;
 
       ws.onopen = () => {
         setConnState("live");
+        void joinSessionRef.current();
       };
 
       ws.onmessage = (event) => {
@@ -220,7 +253,9 @@ export function App() {
             setSending(false);
             setThinkingStatus(null);
             // Refresh orders in case an address update mutated an order
-            fetch("/api/orders")
+            authHeadersRef
+              .current()
+              .then((headers) => fetch("/api/orders", { headers }))
               .then((r) => (r.ok ? r.json() : null))
               .then((d) => d?.orders && setOrders(d.orders))
               .catch(() => {});
@@ -304,6 +339,7 @@ export function App() {
             type: "chat.send",
             conversationId: CONVERSATION_ID,
             message: text,
+            visitorId: VISITOR_ID,
             idToken,
           })
         );

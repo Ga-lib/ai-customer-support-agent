@@ -4,15 +4,25 @@ A real-time customer support agent that answers questions from company documenta
 
 **[Open the live demo](https://supportpilot-agent.cloud.run)** — try any scenario immediately with no API key required.
 
+![SupportPilot checking a refund, with its steps and sources](docs/screenshot.png)
+
 ## What is in it
 
 - **Grounded documentation answers (RAG):** Hybrid chunked retrieval combining BM25, TF-IDF cosine similarity, and domain synonym expansion with inline numbered citations (`[1]`, `[2]`).
 - **Searchable knowledge base:** Category filters, full-text search, markdown reader, and live article creation/deletion that immediately re-indexes the retriever.
-- **Multi-step tool calling:** Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
+- **Multi-step tool use:** Rules in `server/agent.js` read the request and choose the steps, so the same request always takes the same path. Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
 - **Policy guardrails:** Shipping address updates are allowed only while an order is `processing`. Shipped orders are blocked and routed for a carrier intercept. Refund eligibility enforces 30-day standard, 45-day Plus, and 90-day defective windows.
 - **Human escalation queue:** Automatically detects security incidents, settled duplicate charges, frustration, explicit handoff requests, and undocumented queries, packaging a structured brief, recommended action, and SLA target.
 - **Real-time WebSocket chat:** Streams thinking indicators, tool events, source excerpts, token output, and live specialist replies back into the customer thread.
-- **Optional external LLM provider:** Works immediately with zero API key using the built-in grounded engine, and upgrades cleanly when an OpenAI-compatible free endpoint (`LLM_API_KEY`) is configured.
+- **Optional external LLM provider:** Works with no API key: answers are put together from the matched passages and tool results. With an OpenAI-compatible endpoint (`LLM_API_KEY`), a model writes the final answer from the same facts. It never chooses or runs tools.
+
+## Privacy and limits
+
+- Every visitor gets a private copy of the sample orders, tickets and articles. Nobody sees what another visitor adds or changes.
+- A visitor's copy is kept in memory only, and disappears when the server restarts. Signed-in articles and tickets are saved in Firestore under that account.
+- Chat is limited to 35 messages a minute for each address.
+- Sample order dates move with today's date, so the return-window examples keep working.
+- This is a demo with sample data. Do not enter real customer details.
 
 ## Architecture
 

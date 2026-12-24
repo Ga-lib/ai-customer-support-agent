@@ -209,12 +209,20 @@ Automated assistance and ticket intake operate **24/7**. Live human specialists 
   },
 ];
 
-export const SEED_ORDERS = [
+/**
+ * Sample dates are relative to today, so the return-window scenarios keep working
+ * however long the demo has been online.
+ */
+const DAY_MS = 24 * 60 * 60 * 1000;
+const isoAgo = (now, days) => new Date(now.getTime() - days * DAY_MS).toISOString();
+const dayAgo = (now, days) => isoAgo(now, days).slice(0, 10);
+
+export const buildSeedOrders = (now = new Date()) => [
   {
     id: "NC-1042",
     customerName: "Amina Rahman",
     status: "processing",
-    orderDate: "2026-12-22",
+    orderDate: dayAgo(now, 2),
     shippedDate: null,
     deliveredDate: null,
     shippingTier: "Express",
@@ -234,9 +242,9 @@ export const SEED_ORDERS = [
     id: "NC-1088",
     customerName: "Rafiul Karim",
     status: "delivered",
-    orderDate: "2026-12-08",
-    shippedDate: "2026-12-09",
-    deliveredDate: "2026-12-14",
+    orderDate: dayAgo(now, 16),
+    shippedDate: dayAgo(now, 15),
+    deliveredDate: dayAgo(now, 10),
     shippingTier: "Standard",
     carrier: "FedEx Ground",
     trackingNumber: "FX984512004",
@@ -253,9 +261,9 @@ export const SEED_ORDERS = [
     id: "NC-0915",
     customerName: "Sarah Patel",
     status: "delivered",
-    orderDate: "2026-10-12",
-    shippedDate: "2026-10-13",
-    deliveredDate: "2026-10-18",
+    orderDate: dayAgo(now, 73),
+    shippedDate: dayAgo(now, 72),
+    deliveredDate: dayAgo(now, 67),
     shippingTier: "Standard",
     carrier: "UPS",
     trackingNumber: "1Z999AA10123456784",
@@ -272,8 +280,8 @@ export const SEED_ORDERS = [
     id: "NC-1104",
     customerName: "Daniel Brooks",
     status: "shipped",
-    orderDate: "2026-12-19",
-    shippedDate: "2026-12-20",
+    orderDate: dayAgo(now, 5),
+    shippedDate: dayAgo(now, 4),
     deliveredDate: null,
     shippingTier: "Standard",
     carrier: "UPS",
@@ -291,9 +299,9 @@ export const SEED_ORDERS = [
     id: "NC-1120",
     customerName: "Nadia Chowdhury",
     status: "delivered",
-    orderDate: "2026-10-28",
-    shippedDate: "2026-10-29",
-    deliveredDate: "2026-11-04",
+    orderDate: dayAgo(now, 57),
+    shippedDate: dayAgo(now, 56),
+    deliveredDate: dayAgo(now, 50),
     shippingTier: "Express",
     carrier: "DHL Express",
     trackingNumber: "DHL771234509",
@@ -308,7 +316,7 @@ export const SEED_ORDERS = [
   },
 ];
 
-export const SEED_TICKETS = [
+export const buildSeedTickets = (now = new Date()) => [
   {
     id: "TKT-401",
     conversationId: "conv-demo-401",
@@ -318,14 +326,14 @@ export const SEED_TICKETS = [
     priority: "high",
     status: "open",
     reason: "Order has already shipped; warehouse cannot edit the label automatically.",
-    summary: "Customer wants to redirect NC-1104 (ErgoWave Vertical Mouse x2, $128.00) after dispatch on 2026-12-20. NovaCart Plus member qualifies for free intercept attempt.",
+    summary: `Customer wants to redirect NC-1104 (ErgoWave Vertical Mouse x2, $128.00) after dispatch on ${dayAgo(now, 4)}. NovaCart Plus member qualifies for free intercept attempt.`,
     recommendedAction: "Submit UPS intercept request for tracking 1Z884BB20987654321 and confirm new address with customer.",
     sources: [
       { title: "Changing Shipping Address or Canceling Orders", section: "After Shipment (Shipped or Out for Delivery)", score: 0.91 },
     ],
     replies: [],
-    createdAt: "2026-12-23T08:40:00Z",
-    updatedAt: "2026-12-23T08:40:00Z",
+    createdAt: isoAgo(now, 1),
+    updatedAt: isoAgo(now, 1),
     isSeed: true,
   },
   {
@@ -337,7 +345,7 @@ export const SEED_TICKETS = [
     priority: "normal",
     status: "in_progress",
     reason: "Customer reports autofocus failure after 50 days; eligible under 90-day defective policy.",
-    summary: "Order NC-1120 (ProView 4K USB-C Webcam, $149.00) delivered 2026-11-04. Requesting replacement or full refund with prepaid return label.",
+    summary: `Order NC-1120 (ProView 4K USB-C Webcam, $149.00) delivered ${dayAgo(now, 50)}. Requesting replacement or full refund with prepaid return label.`,
     recommendedAction: "Verify defect photo, issue prepaid DHL return label, and authorize replacement shipment.",
     sources: [
       { title: "Returns & Refund Policy", section: "Defective or Damaged Items", score: 0.94 },
@@ -347,11 +355,11 @@ export const SEED_TICKETS = [
         id: "rep-1",
         author: "Support Specialist",
         body: "Reviewed the order details. Prepaid return label instructions have been prepared pending photo confirmation.",
-        createdAt: "2026-12-23T11:15:00Z",
+        createdAt: isoAgo(now, 0.8),
       },
     ],
-    createdAt: "2026-12-23T09:15:00Z",
-    updatedAt: "2026-12-23T11:15:00Z",
+    createdAt: isoAgo(now, 0.9),
+    updatedAt: isoAgo(now, 0.8),
     isSeed: true,
   },
 ];

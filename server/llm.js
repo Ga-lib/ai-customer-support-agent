@@ -10,7 +10,7 @@ export function resolveLLMConfig(env = process.env) {
       provider: "custom",
       apiKey: env.LLM_API_KEY.trim(),
       baseUrl: (env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, ""),
-      model: env.LLM_MODEL || "llama-3.3-70b-versatile",
+      model: env.LLM_MODEL || "openai/gpt-oss-20b",
     };
   }
   if (env.GROQ_API_KEY?.trim()) {
@@ -18,7 +18,7 @@ export function resolveLLMConfig(env = process.env) {
       provider: "groq",
       apiKey: env.GROQ_API_KEY.trim(),
       baseUrl: (env.LLM_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, ""),
-      model: env.LLM_MODEL || "llama-3.3-70b-versatile",
+      model: env.LLM_MODEL || "openai/gpt-oss-20b",
     };
   }
   if (env.OPENROUTER_API_KEY?.trim()) {

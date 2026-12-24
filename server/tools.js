@@ -67,7 +67,7 @@ export async function executeTool(toolName, args, context) {
 
     case "lookup_order": {
       const orderId = normalizeOrderId(args.orderId);
-      const order = store.getOrder(orderId);
+      const order = store.getOrder(orderId, ownerId);
       if (!order) {
         return {
           ok: false,
@@ -83,7 +83,7 @@ export async function executeTool(toolName, args, context) {
 
     case "check_refund_eligibility": {
       const orderId = normalizeOrderId(args.orderId);
-      const order = store.getOrder(orderId);
+      const order = store.getOrder(orderId, ownerId);
       if (!order) {
         return { ok: false, orderId, error: `Order ${orderId} could not be found.` };
       }
@@ -187,7 +187,7 @@ export async function executeTool(toolName, args, context) {
       if (!newAddress || newAddress.length < 8) {
         return { ok: false, orderId, error: "Please provide a complete shipping address (street, city, postal code)." };
       }
-      const order = store.getOrder(orderId);
+      const order = store.getOrder(orderId, ownerId);
       if (!order) {
         return { ok: false, orderId, error: `Order ${orderId} not found.` };
       }
@@ -200,7 +200,7 @@ export async function executeTool(toolName, args, context) {
           error: `Order ${orderId} is already "${order.status}" and its label cannot be modified automatically. Escalation to a specialist is needed for a carrier intercept.`,
         };
       }
-      const updated = store.updateOrderAddress(orderId, newAddress);
+      const updated = store.updateOrderAddress(orderId, newAddress, ownerId);
       return {
         ok: true,
         orderId,
