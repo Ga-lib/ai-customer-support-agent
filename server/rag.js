@@ -32,6 +32,12 @@ const SYNONYMS = {
   membership: ["plus", "subscription", "plan", "annual"],
 };
 
+// Phrases whose words say little on their own, with the words that matching sections use.
+const PHRASE_HINTS = [
+  { pattern: /\bhow long\b/i, terms: ["period", "timeline", "window", "duration"] },
+  { pattern: /\b(not|isn['’]t|doesn['’]t|aren['’]t)\b.*\bcover/i, terms: ["exclusions", "excluded"] },
+];
+
 function stem(word) {
   if (word.length <= 3) return word;
   return word
@@ -177,6 +183,12 @@ export class HybridRAGIndex {
     for (const t of expandedTerms) {
       if (!qWeights.has(t)) qWeights.set(t, 0.45);
     }
+    for (const hint of PHRASE_HINTS) {
+      if (!hint.pattern.test(query)) continue;
+      for (const t of hint.terms.map(stem)) {
+        if (!qWeights.has(t)) qWeights.set(t, 0.45);
+      }
+    }
 
     const qNorm = Math.sqrt(
       Array.from(qWeights.entries()).reduce(
@@ -231,16 +243,18 @@ export class HybridRAGIndex {
           section: chunk.section,
           excerpt: chunk.text.slice(0, 320),
           score: Number(Math.min(combined, 0.99).toFixed(2)),
+          rank: combined,
         });
       }
     }
 
-    scored.sort((a, b) => b.score - a.score);
+    // Sort on the full value: displayed scores stop at 0.99, which would tie the strongest matches.
+    scored.sort((a, b) => b.rank - a.rank);
 
     // Deduplicate overlapping chunks from same section while preserving top passages
     const results = [];
     const seen = new Set();
-    for (const item of scored) {
+    for (const { rank, ...item } of scored) {
       const key = `${item.articleId}:${item.section}`;
       if (seen.has(key)) continue;
       seen.add(key);

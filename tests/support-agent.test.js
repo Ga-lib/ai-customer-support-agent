@@ -263,3 +263,40 @@ test("only delivery questions get a shipping estimate", async () => {
     assert.equal((await ask(message)).estimated, true, message);
   }
 });
+
+test("questions lead with the section that answers them", () => {
+  const index = new HybridRAGIndex(SEED_ARTICLES);
+  const top = (query, category) => index.search(query, { category })[0]?.section;
+  assert.equal(top("How long is the warranty?", "Returns"), "Coverage Period");
+  assert.equal(top("How long does the warranty last?", "Returns"), "Coverage Period");
+  assert.equal(top("How long does a refund take?", "Returns"), "Refund Processing Timeline");
+  assert.equal(top("How long do I have to return an item?", "Returns"), "Standard Return Window");
+  assert.equal(top("What does the warranty not cover?", "Returns"), "Exclusions");
+  assert.equal(top("What isn't covered by the warranty?", "Returns"), "Exclusions");
+  assert.equal(top("How do I submit a warranty claim?", "Returns"), "Submitting a Claim");
+  assert.equal(top("How do webhook retries work?", "Technical"), "Retry Schedule");
+  assert.equal(top("What are the API rate limits?", "Technical"), "Rate Limits");
+  assert.equal("rank" in index.search("warranty")[0], false);
+});
+
+test("questions are routed to the right article", async () => {
+  const cases = {
+    "How do I change my email address?": "Updating Your Email Address",
+    "How much does membership cost?": "Pricing Plans",
+    "Can I cancel my membership?": "Cancellation Policy",
+    "Tell me the details of your webhook security": "Webhook Security",
+    "Is my private data exportable?": "Exporting or Deleting Data",
+    "How do I get a VAT invoice?": "Downloading Invoices",
+    "How long is the warranty?": "Coverage Period",
+  };
+  for (const [message, section] of Object.entries(cases)) {
+    const { sources } = await runSupportAgent({
+      message,
+      conversationId: "conv-routing",
+      store: new SupportStore(),
+      ragIndex: new HybridRAGIndex(SEED_ARTICLES),
+      streamDelayMs: 0,
+    });
+    assert.equal(sources[0]?.section, section, message);
+  }
+});

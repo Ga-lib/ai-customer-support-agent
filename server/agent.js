@@ -69,11 +69,14 @@ function detectIntent(message) {
 
 function pickCategoryHint(message) {
   const lower = String(message || "").toLowerCase();
-  if (/refund|return|warranty|defective|broken|damaged/.test(lower)) return "Returns";
-  if (/ship|deliver|eta|track|address|redirect|cancel/.test(lower)) return "Shipping";
-  if (/bill|invoice|vat|charge|payment|membership|plus|subscription/.test(lower)) return "Billing";
-  if (/hack|2fa|mfa|password|security|compromised|unauthorized/.test(lower)) return "Security";
-  if (/api|webhook|hmac|rate limit|signature/.test(lower)) return "Technical";
+  // Whole words only: "membership" is not shipping, and "private" is not VAT.
+  if (/\b(memberships?|subscriptions?|novacart plus)\b/.test(lower)) return "Billing";
+  if (/\b(refund\w*|return\w*|warrant\w*|defective|broken|damaged)\b/.test(lower)) return "Returns";
+  if (/\b(email address|account email|order history)\b/.test(lower)) return "Account";
+  if (/\b(ship\w*|deliver\w*|eta|track\w*|address|redirect\w*|cancel\w*)\b/.test(lower)) return "Shipping";
+  if (/\b(bill\w*|invoice\w*|vat|charge[ds]?|payment\w*)\b/.test(lower)) return "Billing";
+  if (/\b(api|webhooks?|hmac|rate limits?|signatures?)\b/.test(lower)) return "Technical";
+  if (/\b(hack\w*|2fa|mfa|passwords?|security|compromised|unauthorized)\b/.test(lower)) return "Security";
   return null;
 }
 
