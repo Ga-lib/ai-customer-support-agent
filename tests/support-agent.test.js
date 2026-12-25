@@ -229,3 +229,37 @@ function fakeFirestore() {
     }),
   };
 }
+
+test("only delivery questions get a shipping estimate", async () => {
+  const ask = async (message) => {
+    const store = new SupportStore();
+    const result = await runSupportAgent({
+      message,
+      conversationId: "conv-how-long",
+      store,
+      ragIndex: new HybridRAGIndex(SEED_ARTICLES),
+      streamDelayMs: 0,
+    });
+    return { ...result, estimated: result.toolTrace.some((step) => step.name === "calculate_shipping_eta") };
+  };
+
+  for (const message of [
+    "How long does a refund take?",
+    "How long is the warranty?",
+    "How long do I have to return a delivered item?",
+    "How long is a password reset link valid?",
+  ]) {
+    assert.equal((await ask(message)).estimated, false, message);
+  }
+  assert.match((await ask("How long does a refund take?")).content, /5–7 business days after inspection/);
+
+  for (const message of [
+    "How long does shipping take?",
+    "How long until my package arrives?",
+    "How long will my order take to get to Bangladesh?",
+    "How much is express shipping?",
+    "When will my order arrive?",
+  ]) {
+    assert.equal((await ask(message)).estimated, true, message);
+  }
+});

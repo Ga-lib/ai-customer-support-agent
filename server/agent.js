@@ -41,8 +41,14 @@ function detectIntent(message) {
   const wantsAddressUpdate =
     /\b(update|change|modify|redirect|wrong)\b/.test(lower) &&
     /\b(address|delivery|shipping|destination)\b/.test(lower);
+  // "How long" alone is not about delivery: refunds, warranties and saved articles use it too.
+  const asksDeliveryTime =
+    /\bhow long\b/.test(lower) &&
+    /\b(ship\w*|deliver\w*|arriv\w*|package|parcel|order)\b/.test(lower) &&
+    !/\b(refund\w*|return\w*|warranty|cancel\w*|money back)\b/.test(lower);
   const wantsShippingEta =
-    /\b(shipping cost|shipping fee|how long|delivery time|eta|overnight|express|international shipping|when will.*arrive)\b/.test(
+    asksDeliveryTime ||
+    /\b(shipping cost|shipping fee|delivery time|eta|overnight|express|international shipping|when will.*arrive)\b/.test(
       lower
     );
   const wantsOrderStatus = Boolean(orderId) || /\b(my order|order status|track|where is my package)\b/.test(lower);
