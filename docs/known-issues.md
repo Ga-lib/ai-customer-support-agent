@@ -6,3 +6,4 @@
 - **A refunded order keeps its order status.** The refund status shows next to it, but the address of a refunded `processing` order can still be changed.
 - **No exceptions outside the policy.** An order outside the return window gets no refund request. The customer can ask for a human specialist.
 - **The live "decided" message reaches the open chat only.** After a reload, the status is in the queue, on the order list, and in the answer to the same question.
+- **A push to GitHub does not update the live app.** The free Google Cloud project accepts new versions only from Google's own app-building tools. `gcloud run deploy` with a personal sign-in is refused with "Deployments using end-user credentials are not allowed for this account", and **Redeploy** is turned off in the console.

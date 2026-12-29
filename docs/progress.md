@@ -13,4 +13,5 @@ Done:
 
 Next:
 
-- Deploy, then approve one refund and reject one on the live app.
+- Deploy. The live app still runs the version from 2026-12-25. The command-line deploy was refused (see `known-issues.md`), so it must go through the Google tool that made the earlier versions.
+- Then approve one refund and reject one on the live app.
