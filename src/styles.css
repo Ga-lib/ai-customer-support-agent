@@ -1062,6 +1062,7 @@ a:focus-visible {
 
 .reply-composer input {
   flex: 1;
+  min-width: 0;
   padding: 9px 12px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-strong);
@@ -1080,6 +1081,11 @@ a:focus-visible {
   align-items: center;
   gap: 8px;
   font-size: 13px;
+}
+
+.demo-view {
+  align-items: center;
+  margin-top: 10px;
 }
 
 /* Refund requests */
@@ -1348,7 +1354,7 @@ a:focus-visible {
   }
   .kb-grid,
   .esc-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

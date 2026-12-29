@@ -35,6 +35,7 @@ import type {
   RagSource,
   RefundDecision,
   RefundTicket,
+  Role,
   SupportTicket,
   ToolTraceItem,
 } from "./types";
@@ -107,6 +108,8 @@ export function App() {
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [role, setRole] = useState<Role | null>(null);
+  const [demoView, setDemoView] = useState<"customer" | "reviewer">("reviewer");
   const [openTicketId, setOpenTicketId] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
@@ -148,6 +151,7 @@ export function App() {
         setArticles([]);
         setOrders([]);
         setTickets([]);
+        setRole(null);
       }
       setUser(current);
       if (current) setAuthBanner(null);
@@ -182,7 +186,10 @@ export function App() {
     void load<{ quickPrompts: QuickPrompt[] }>("/config", (d) => setQuickPrompts(d.quickPrompts));
     void load<{ articles: KnowledgeArticle[] }>("/kb", (d) => setArticles(d.articles));
     void load<{ orders: OrderRecord[] }>("/orders", (d) => setOrders(d.orders));
-    void load<{ tickets: SupportTicket[] }>("/tickets", (d) => setTickets(d.tickets));
+    void load<{ tickets: SupportTicket[]; role: Role }>("/tickets", (d) => {
+      setTickets(d.tickets);
+      setRole(d.role);
+    });
     return () => {
       stale = true;
     };
@@ -276,6 +283,16 @@ export function App() {
               setTickets((prev) => prev.map((t) => (t.id === data.ticket.id ? data.ticket : t)));
             }
             break;
+
+          case "review.updated": {
+            const changed = data.ticket as SupportTicket;
+            setTickets((prev) =>
+              prev.some((t) => t.id === changed.id)
+                ? prev.map((t) => (t.id === changed.id ? changed : t))
+                : [changed, ...prev]
+            );
+            break;
+          }
 
           case "agent.reply":
             if (data.reply) {
@@ -485,7 +502,11 @@ export function App() {
     setActiveTab("escalations");
   };
 
-  const refundTickets = useMemo(() => tickets.filter((t): t is RefundTicket => Boolean(t.refund)), [tickets]);
+  // This person's own refunds: a reviewer's list also holds other people's.
+  const refundTickets = useMemo(
+    () => tickets.filter((t): t is RefundTicket => Boolean(t.refund) && !t.forReview),
+    [tickets]
+  );
 
   const openTicketCount = useMemo(
     () => tickets.filter((t) => t.status !== "resolved").length,
@@ -762,6 +783,9 @@ export function App() {
 
         {activeTab === "escalations" && (
           <EscalationsView
+            role={role}
+            demoView={demoView}
+            onDemoView={setDemoView}
             tickets={tickets}
             openTicketId={openTicketId}
             onUpdateStatus={handleUpdateTicketStatus}

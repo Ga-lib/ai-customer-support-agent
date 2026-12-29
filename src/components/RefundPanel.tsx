@@ -49,17 +49,19 @@ export const RefundStatus: React.FC<{ ticket: RefundTicket; onOpen: () => void }
       </div>
       <RefundHistory history={refund.history} />
       <button type="button" className="btn-secondary" onClick={onOpen}>
-        {refund.status === "pending_approval" ? "Review in the queue" : "Open the request"}
+        Open the request
       </button>
     </section>
   );
 };
 
-/** The reviewer's part of a refund ticket. */
+/** One refund request. The buttons show only to somebody who may decide it. */
 export const RefundPanel: React.FC<{
   refund: RefundRequest;
+  /** Why this person cannot decide the request, or null when they can. */
+  blockedNote: string | null;
   onDecide: (decision: RefundDecision) => Promise<void>;
-}> = ({ refund, onDecide }) => {
+}> = ({ refund, blockedNote, onDecide }) => {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,7 +103,10 @@ export const RefundPanel: React.FC<{
       </dl>
       <p className="refund-policy">{refund.policyReason}</p>
 
+      {refund.status === "pending_approval" && blockedNote && <p className="refund-policy">{blockedNote}</p>}
+
       {refund.status === "pending_approval" &&
+        !blockedNote &&
         (rejecting ? (
           <form
             className="form-stack"

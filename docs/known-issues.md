@@ -1,6 +1,9 @@
 # Known issues and limits
 
-- **No staff roles.** Each visitor or account is both the customer and the reviewer of its own copy. A real shop needs separate staff accounts.
+- **The reviewer list is a server setting.** Adding or removing a reviewer in `STAFF_EMAILS` needs a new deploy. While it is empty, signed-in requests wait and nobody can decide them.
+- **One reviewer cannot decide their own request.** With a single reviewer, that request keeps waiting.
+- **The demo's Customer / Reviewer switch only changes the screen.** A demo visitor has no account to check, and owns the whole demo copy.
+- **A reviewer's list holds up to 200 waiting and 200 decided requests.**
 - **Each account can use each sample order for one refund.** Three sample orders are eligible: NC-1042, NC-1088 and NC-1120. For a signed-in account the decision stays saved. A demo visitor gets a fresh copy when the server restarts.
 - **Demo data is lost when the server restarts.** This includes a visitor's refund requests.
 - **A refunded order keeps its order status.** The refund status shows next to it, but the address of a refunded `processing` order can still be changed.

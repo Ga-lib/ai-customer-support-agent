@@ -23,6 +23,7 @@ const MAX_CUSTOM_ARTICLES = 50;
 const MAX_SAVED_ARTICLES = 100;
 const MAX_LISTED_TICKETS = 500;
 const MAX_TICKETS = 100;
+const MAX_REVIEWED_REFUNDS = 200;
 const VISITOR_PREFIX = "visitor:";
 const DOC_ID = /^[a-zA-Z0-9_-]{1,120}$/;
 
@@ -217,6 +218,35 @@ export class SupportStore {
     return [...this.workspace(ownerId).tickets.values(), ...saved].sort(
       (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
     );
+  }
+
+  /**
+   * Refund requests of every account, for a reviewer. Everything that waits comes first in the
+   * limit, so a long history cannot push a waiting request out.
+   */
+  async listRefundsForReview(reviewerId) {
+    if (!this.db) return [];
+    const byStatus = (op, value) =>
+      this.db.collection("tickets").where("refund.status", op, value).limit(MAX_REVIEWED_REFUNDS).get();
+    try {
+      const found = await Promise.all([byStatus("==", "pending_approval"), byStatus("in", ["issued", "rejected"])]);
+      return found
+        .flatMap((snap) => snap.docs.map((doc) => ({ ...doc.data(), id: doc.id })))
+        .filter((ticket) => ticket.ownerId !== reviewerId);
+    } catch (err) {
+      throw storageError("load the refund requests", err);
+    }
+  }
+
+  /** The account a saved refund request belongs to, or null when there is no such request. */
+  async refundOwner(ticketId) {
+    if (!this.db || !ticketId.startsWith("RFD-") || !DOC_ID.test(ticketId)) return null;
+    try {
+      const snap = await this.db.collection("tickets").doc(ticketId).get();
+      return snap.exists && snap.data().refund ? snap.data().ownerId : null;
+    } catch (err) {
+      throw storageError("load the refund request", err);
+    }
   }
 
   /** True when an account's ticket could not be written to Firestore and lives in memory only. */

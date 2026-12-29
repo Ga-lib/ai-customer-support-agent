@@ -12,7 +12,7 @@ A real-time customer support agent that answers questions from company documenta
 - **Searchable knowledge base:** Category filters, full-text search, markdown reader, and live article creation/deletion that immediately re-indexes the retriever.
 - **Multi-step tool use:** Rules in `server/agent.js` read the request and choose the steps, so the same request always takes the same path. Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `request_refund`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
 - **Policy guardrails:** Shipping address updates are allowed only while an order is `processing`. Shipped orders are blocked and routed for a carrier intercept. Refund eligibility enforces 30-day standard, 45-day Plus, and 90-day defective windows.
-- **Human approval for refunds:** An eligible refund becomes a request that waits in the queue. It is marked as issued only after a person approves it.
+- **Human approval for refunds:** An eligible refund becomes a request that waits in the queue. It is marked as issued only after a reviewer approves it. Signed-in customers cannot approve their own.
 - **Human escalation queue:** Automatically detects security incidents, settled duplicate charges, frustration, explicit handoff requests, and undocumented queries, packaging a structured brief, recommended action, and SLA target.
 - **Real-time WebSocket chat:** Streams thinking indicators, tool events, source excerpts, token output, and live specialist replies back into the customer thread.
 - **Optional external LLM provider:** Works with no API key: answers are put together from the matched passages and tool results. With an OpenAI-compatible endpoint (`LLM_API_KEY`), a model writes the final answer from the same facts. It never chooses or runs tools.
@@ -22,7 +22,7 @@ A real-time customer support agent that answers questions from company documenta
 ![A refund waiting for approval in the support queue](docs/refund-approval.png)
 
 1. The customer asks for a refund. If the policy allows it, the server creates a request with the order, amount, fee and policy reason. Nothing is refunded yet.
-2. A reviewer opens the **Escalations** tab and taps **Approve** or **Reject**. Reject needs a reason, and the customer sees it.
+2. A reviewer opens the **Escalations** tab and taps **Approve** or **Reject**. In the demo, a switch shows the queue as the customer or as the reviewer. Reject needs a reason, and the customer sees it.
 3. On approval, the server works out the amount again from the order. If it changed, nothing is issued and the reviewer must check the new amount.
 4. The customer sees the new status in the chat, with a history of who decided and when.
 
@@ -33,11 +33,22 @@ Safety rules:
 - The check and the change happen in one step, so a double click has one result.
 - It works for demo visitors (in memory) and signed-in accounts (saved in Firestore).
 
-This is a demo: no real money moves and no payment service is connected. Each visitor plays both the customer and the reviewer. A real shop would give reviewers their own staff accounts.
+Who can decide:
+
+| Who | Sees | Can decide |
+| :--- | :--- | :--- |
+| Demo visitor | Own private copy | Own demo requests |
+| Signed-in customer | Own tickets | Nothing |
+| Signed-in reviewer | Own tickets, and every signed-in customer's refund requests | Other people's requests, never their own |
+
+The server gives the reviewer role to the verified Google emails in `STAFF_EMAILS`. The browser cannot claim it.
+
+This is a demo: no real money moves and no payment service is connected.
 
 ## Privacy and limits
 
 - Every visitor gets a private copy of the sample orders, tickets and articles. Nobody sees what another visitor adds or changes.
+- A signed-in customer's refund request can be read by the reviewers: the order, the amounts, the message and the replies. The account ID is removed. Their other tickets stay private.
 - A visitor's copy is kept in memory only, and disappears when the server restarts. Signed-in articles (up to 100) and tickets are saved in Firestore under that account.
 - If Firestore cannot be reached, the app says so instead of showing unsaved work as saved.
 - Browsers cannot write to Firestore: only the server does, after checking the sign-in token and every field. `firestore.rules` lets an account read its own documents and nothing else.
@@ -75,6 +86,7 @@ Node.js Server (Express 5 + ws)
 | Variable | Required | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | `PORT` | No | `8080` | HTTP and WebSocket port |
+| `STAFF_EMAILS` | No | *(empty)* | Google emails of the reviewers, separated by commas. When empty, nobody can decide a signed-in customer's refund |
 | `LLM_API_KEY` | No | *(empty)* | Optional OpenAI-compatible API key |
 | `GROQ_API_KEY` | No | *(empty)* | Optional Groq free-tier API key |
 | `OPENROUTER_API_KEY` | No | *(empty)* | Optional OpenRouter free-tier API key |

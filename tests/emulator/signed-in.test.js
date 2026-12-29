@@ -9,6 +9,7 @@ if (!FIRESTORE_EMULATOR_HOST || !FIREBASE_AUTH_EMULATOR_HOST) {
   throw new Error("Run this with: npm run test:emulators. It must never touch the real project.");
 }
 
+process.env.STAFF_EMAILS = "Rina@example.com";
 const { server, store } = await import("../../server/index.js");
 const { SupportStore } = await import("../../server/store.js");
 const { projectId, firestoreDatabaseId } = JSON.parse(fs.readFileSync("firebase-applet-config.json", "utf8"));
@@ -16,6 +17,7 @@ const { projectId, firestoreDatabaseId } = JSON.parse(fs.readFileSync("firebase-
 let base;
 let alice;
 let bob;
+let rina; // a reviewer
 
 /** Signs in through the emulated Google provider. */
 async function googleSignIn(name) {
@@ -43,6 +45,7 @@ before(async () => {
   base = `http://127.0.0.1:${server.address().port}/api`;
   alice = await googleSignIn("alice");
   bob = await googleSignIn("bob");
+  rina = await googleSignIn("rina");
 });
 
 after(() => {
@@ -121,18 +124,23 @@ test("a signed-in refund is decided once, survives a restart and stays private",
 
   const approve = { decision: "approve", revision: 1, amount: 99999 };
   assert.equal((await api(bob, `/tickets/${id}/refund`, "POST", approve)).status, 404);
-  const clicks = await Promise.all([1, 2, 3].map(() => api(alice, `/tickets/${id}/refund`, "POST", approve)));
+  assert.equal((await api(alice, `/tickets/${id}/refund`, "POST", approve)).status, 403);
+  const queue = (await api(rina, "/tickets")).body;
+  assert.equal(queue.role, "reviewer");
+  assert.ok(queue.tickets.some((t) => t.id === id && t.forReview && !t.ownerId));
+  assert.ok(!(await api(bob, "/tickets")).body.tickets.some((t) => t.id === id));
+  const clicks = await Promise.all([1, 2, 3].map(() => api(rina, `/tickets/${id}/refund`, "POST", approve)));
   assert.deepEqual(clicks.map((c) => c.status).sort(), [200, 409, 409]);
   const issued = await saved(id);
   assert.equal(issued.refund.status, "issued");
   assert.equal(issued.refund.amount, 219);
   assert.deepEqual(issued.refund.history.map((h) => h.action), ["requested", "approved", "issued"]);
-  assert.equal(issued.refund.history[1].by, "alice");
+  assert.equal(issued.refund.history[1].by, "rina");
 
   const other = (await ask(alice, "NC-1120")).body.message.refundTicket.id;
   const reject = { decision: "reject", revision: 1, reason: "No photo of the fault" };
-  assert.equal((await api(alice, `/tickets/${other}/refund`, "POST", reject)).status, 200);
-  assert.equal((await api(alice, `/tickets/${other}/refund`, "POST", { ...approve, revision: 2 })).status, 409);
+  assert.equal((await api(rina, `/tickets/${other}/refund`, "POST", reject)).status, 200);
+  assert.equal((await api(rina, `/tickets/${other}/refund`, "POST", { ...approve, revision: 2 })).status, 409);
   assert.equal((await saved(other)).refund.history.at(-1).reason, "No photo of the fault");
 
   assert.equal((await firestore(bob, `/tickets/${id}`)).status, 403);

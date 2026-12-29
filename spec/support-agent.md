@@ -47,6 +47,7 @@ Node.js Server (Express + ws)
 - Sample questions across policies, orders, refunds, shipping, and escalations return grounded answers with cited sources.
 - Multi-step prompts invoke multiple tools in sequence and stream live trace events over WebSocket.
 - An eligible refund waits for approval. Only an approval marks it as issued, after the server checks the amount again.
+- A signed-in customer's refund is decided by a reviewer, never by the person who asked.
 - A refund is decided once. The customer sees the status, and the history shows who decided and when.
 - Escalations appear immediately in the Human Handoff Queue; human replies push back to the chat thread in real time.
 - Knowledge base articles can be searched, filtered, created and deleted, with immediate re-indexing.

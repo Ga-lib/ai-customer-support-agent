@@ -43,10 +43,35 @@ eligible refund -> pending_approval --approve + recheck--> issued   (final)
 ## Not included
 
 - Real payments, partial refunds, and refunds outside the policy window.
-- Separate staff accounts. Each visitor or account plays both the customer and the reviewer.
 
 ## Done when
 
 - `npm test`, `npm run typecheck`, `npm run build` and `npm run test:emulators` pass.
 - The changes are on `main` and CI is green.
 - Approve and reject both work on the live app.
+
+# Plan: reviewer accounts
+
+## Goal
+
+Only a reviewer can decide a signed-in customer's refund. Nobody can approve their own.
+
+## Design
+
+| Who | Sees | Can decide |
+| :--- | :--- | :--- |
+| Demo visitor | Own demo copy, with a Customer / Reviewer switch | Own demo requests |
+| Signed-in customer | Own tickets | Nothing |
+| Signed-in reviewer | Own tickets, and every signed-in customer's refund requests | Other people's requests |
+
+1. **Who is a reviewer.** The server compares the verified email in the sign-in token with the `STAFF_EMAILS` setting. The browser cannot claim the role. No address is stored in the repo.
+2. **What a reviewer gets.** Refund requests only, never a customer's other tickets. The customer's account ID and conversation ID are removed first.
+3. **Refund tickets are protected as a whole.** A customer cannot change the status or write a reply on one, because the reviewer reads it.
+4. **Live updates.** A new or changed request reaches open reviewer screens at once.
+5. **Firestore rules do not change.** The browser still reads its own documents only, and never writes.
+
+## Done when
+
+- Tests cover customer, reviewer, own request, unverified email, demo visitor and live updates.
+- The emulator test does the same with real sign-in tokens.
+- CI is green and the live app has `STAFF_EMAILS` set.

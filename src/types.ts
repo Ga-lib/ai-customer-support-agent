@@ -45,6 +45,9 @@ export interface RefundRequest {
   history: RefundEvent[];
 }
 
+/** Decided by the server from the sign-in. A demo visitor plays both sides. */
+export type Role = "demo" | "customer" | "reviewer";
+
 export type RefundTicket = SupportTicket & { refund: RefundRequest };
 
 export type RefundDecision = { decision: "approve" } | { decision: "reject"; reason: string };
@@ -63,6 +66,8 @@ export interface SupportTicket {
   sources: RagSource[];
   replies: TicketReply[];
   refund?: RefundRequest;
+  /** Another account's request, shown to a reviewer. */
+  forReview?: boolean;
   isSeed?: boolean;
   createdAt: string;
   updatedAt: string;

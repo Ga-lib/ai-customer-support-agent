@@ -21,11 +21,15 @@ export function fakeFirestore() {
         set: async (value) => void docs.set(`${name}/${id}`, value),
         delete: async () => void docs.delete(`${name}/${id}`),
       }),
-      where: (field, _op, value) => ({
+      where: (field, op, value) => ({
         limit: () => ({
           get: async () => ({
             docs: [...docs.keys()]
-              .filter((k) => k.startsWith(`${name}/`) && docs.get(k)[field] === value)
+              .filter((k) => {
+                if (!k.startsWith(`${name}/`)) return false;
+                const found = field.split(".").reduce((part, key) => part?.[key], docs.get(k));
+                return op === "in" ? value.includes(found) : found === value;
+              })
               .map(snapshot),
           }),
         }),

@@ -1,9 +1,21 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Send, ShieldAlert } from "lucide-react";
-import type { RefundDecision, RefundTicket, SupportTicket } from "../types";
+import type { RefundDecision, RefundTicket, Role, SupportTicket } from "../types";
 import { RefundBadge, RefundPanel } from "./RefundPanel";
 
+/** Why this person cannot change a refund request, or null when they can. */
+function refundBlock(ticket: SupportTicket, role: Role | null, demoView: "customer" | "reviewer"): string | null {
+  if (!ticket.refund || ticket.forReview) return null;
+  if (role === "demo") return demoView === "reviewer" ? null : "Waiting for a reviewer. Switch to Reviewer above to decide it.";
+  if (role === "reviewer") return "This is your own request, so another reviewer must decide it.";
+  return "A reviewer will read this request and decide. The answer shows here and in the chat.";
+}
+
 interface EscalationsViewProps {
+  /** Null until the server has said who this is. */
+  role: Role | null;
+  demoView: "customer" | "reviewer";
+  onDemoView: (view: "customer" | "reviewer") => void;
   tickets: SupportTicket[];
   /** The ticket opened from the chat, if any. */
   openTicketId: string | null;
@@ -13,6 +25,9 @@ interface EscalationsViewProps {
 }
 
 export const EscalationsView: React.FC<EscalationsViewProps> = ({
+  role,
+  demoView,
+  onDemoView,
   tickets,
   openTicketId,
   onUpdateStatus,
@@ -31,6 +46,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
   );
 
   const active = filtered.find((t) => t.id === selectedId) || filtered[0] || null;
+  const blockedNote = active && refundBlock(active, role, demoView);
 
   // On a phone the list sits above the ticket, so bring the opened one into view.
   useEffect(() => {
@@ -60,8 +76,26 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
         <div>
           <h2>Human Escalation Queue</h2>
           <p className="muted-text">
-            Refunds waiting for approval, and complex, urgent, or policy-exception tickets for a specialist.
+            {role === "reviewer"
+              ? "You are a reviewer: refund requests from signed-in customers, and your own tickets."
+              : "Refunds waiting for approval, and complex, urgent, or policy-exception tickets for a specialist."}
           </p>
+          {role === "demo" && (
+            <div className="pill-row demo-view" role="group" aria-label="Demo view">
+              <span className="muted-text">View the demo as</span>
+              {(["customer", "reviewer"] as const).map((view) => (
+                <button
+                  key={view}
+                  type="button"
+                  className={`filter-pill ${demoView === view ? "active" : ""}`}
+                  aria-pressed={demoView === view}
+                  onClick={() => onDemoView(view)}
+                >
+                  {view === "customer" ? "Customer" : "Reviewer"}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
         <div className="pill-row">
           {(["all", "open", "in_progress", "resolved"] as const).map((status) => (
@@ -129,6 +163,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                   aria-label="Update ticket status"
                   className="status-select"
                   value={active.status}
+                  disabled={Boolean(blockedNote)}
                   onChange={(e) => onUpdateStatus(active.id, e.target.value as SupportTicket["status"])}
                 >
                   <option value="open">Open</option>
@@ -143,6 +178,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 <RefundPanel
                   key={active.id}
                   refund={active.refund}
+                  blockedNote={blockedNote}
                   onDecide={async (decision) => {
                     setFilter("all"); // a decided ticket is resolved: keep it on the screen
                     setSelectedId(active.id);
@@ -204,17 +240,19 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 )}
               </div>
 
-              <form onSubmit={handleReply} className="reply-composer">
-                <input
-                  value={replyText}
-                  onChange={(e) => setReplyText(e.target.value)}
-                  placeholder="Write a specialist reply (streams directly to customer chat)..."
-                  maxLength={2000}
-                />
-                <button type="submit" className="btn-primary" disabled={sending || !replyText.trim()}>
-                  <Send size={14} /> Send
-                </button>
-              </form>
+              {!blockedNote && (
+                <form onSubmit={handleReply} className="reply-composer">
+                  <input
+                    value={replyText}
+                    onChange={(e) => setReplyText(e.target.value)}
+                    placeholder="Write a specialist reply (streams directly to customer chat)..."
+                    maxLength={2000}
+                  />
+                  <button type="submit" className="btn-primary" disabled={sending || !replyText.trim()}>
+                    <Send size={14} /> Send
+                  </button>
+                </form>
+              )}
             </>
           ) : (
             <div className="empty-card">Select a ticket to inspect its handoff brief.</div>

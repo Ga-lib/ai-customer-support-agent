@@ -112,17 +112,62 @@ function sendToOwner(ownerId, payload, conversationId = null) {
   }
 }
 
+/** Tells the customer's tabs, and open reviewer screens when an account's refund changed. */
+function announceTicket(ownerId, type, ticket) {
+  sendToOwner(ownerId, { type, ticket });
+  if (!ticket.refund || !store.isSaved(ownerId)) return;
+  const encoded = JSON.stringify({ type: "review.updated", ticket: forReviewer(ticket) });
+  for (const [client, session] of wsClients) {
+    if (session.staff && session.ownerId !== ownerId && client.readyState === WebSocket.OPEN) client.send(encoded);
+  }
+}
+
+/** A refund request without the customer's account and conversation IDs. */
+function forReviewer({ ownerId: _owner, conversationId: _conversation, ...ticket }) {
+  return { ...ticket, forReview: true };
+}
+
+// Reviewers are named in the server's settings. The browser cannot claim the role.
+const STAFF_EMAILS = new Set(
+  (process.env.STAFF_EMAILS || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean)
+);
+const isStaff = (user) => Boolean(user?.email_verified && user.email && STAFF_EMAILS.has(user.email.toLowerCase()));
+
 /** The signed-in account, or this browser's own anonymous workspace. */
 async function resolveOwner(authorization, visitorId) {
   const user = await store.verifyToken(authorization);
   return {
     user,
+    staff: isStaff(user),
     // Without a visitor ID the request gets a workspace of its own that nobody can open again.
     ownerId: user?.uid || visitorOwner(visitorId) || visitorOwner(crypto.randomUUID()),
   };
 }
 
 const ownerOf = (req) => resolveOwner(req.headers.authorization, req.headers["x-visitor-id"]);
+
+/**
+ * Whose ticket this request may change, and under which name. Only a reviewer may change an
+ * account's refund request, and never their own. A demo visitor plays both sides of a private copy.
+ */
+async function ticketActor(req) {
+  const { user, staff, ownerId } = await ownerOf(req);
+  if (!user) return { ownerId, name: "Demo reviewer", show: (ticket) => ticket };
+  const name = user.name || user.email?.split("@")[0] || "Signed-in reviewer";
+  const refundOwner = await store.refundOwner(req.params.id);
+  if (!refundOwner) return { ownerId, name, show: (ticket) => ticket };
+  if (refundOwner === ownerId) {
+    throw new PublicError(
+      403,
+      staff ? "Another reviewer must decide your own request." : "Only a reviewer can change a refund request."
+    );
+  }
+  if (!staff) throw new PublicError(404, "Ticket not found.");
+  return { ownerId: refundOwner, name, reviewing: true, show: forReviewer };
+}
 
 /** Search index with the sample articles and this owner's own articles, never anyone else's. */
 async function indexFor(ownerId) {
@@ -199,9 +244,13 @@ app.get("/api/orders", async (req, res) => {
 });
 
 app.get("/api/tickets", async (req, res) => {
-  const { ownerId } = await ownerOf(req);
-  const tickets = await store.listTickets({ ownerId });
-  res.json({ tickets });
+  const { user, staff, ownerId } = await ownerOf(req);
+  const [own, reviews] = await Promise.all([
+    store.listTickets({ ownerId }),
+    staff ? store.listRefundsForReview(ownerId) : [],
+  ]);
+  const tickets = [...reviews.map(forReviewer), ...own].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+  res.json({ tickets, role: !user ? "demo" : staff ? "reviewer" : "customer" });
 });
 
 app.patch("/api/tickets/:id", rateLimit("ticket-update", 30), async (req, res) => {
@@ -209,11 +258,11 @@ app.patch("/api/tickets/:id", rateLimit("ticket-update", 30), async (req, res) =
   if (!parsed.success) {
     return res.status(400).json({ error: "Invalid ticket update" });
   }
-  const { ownerId } = await ownerOf(req);
+  const { ownerId, show } = await ticketActor(req);
   const updated = await store.updateTicket(req.params.id, parsed.data, ownerId);
   if (!updated) return res.status(404).json({ error: "Ticket not found." });
-  sendToOwner(ownerId, { type: "ticket.updated", ticket: updated });
-  return res.json({ ticket: updated });
+  announceTicket(ownerId, "ticket.updated", updated);
+  return res.json({ ticket: show(updated) });
 });
 
 app.post("/api/tickets/:id/reply", rateLimit("ticket-reply", 30), async (req, res) => {
@@ -221,8 +270,8 @@ app.post("/api/tickets/:id/reply", rateLimit("ticket-reply", 30), async (req, re
   if (!parsed.success) {
     return res.status(400).json({ error: "Reply message cannot be empty." });
   }
-  const { user, ownerId } = await ownerOf(req);
-  const author = parsed.data.author || user?.name || user?.email?.split("@")[0] || "Support Specialist";
+  const { ownerId, name, reviewing, show } = await ticketActor(req);
+  const author = (!reviewing && parsed.data.author) || (name === "Demo reviewer" ? "Support Specialist" : name);
   const result = await store.addTicketReply(
     req.params.id,
     { author, body: parsed.data.body },
@@ -230,14 +279,14 @@ app.post("/api/tickets/:id/reply", rateLimit("ticket-reply", 30), async (req, re
   );
   if (!result) return res.status(404).json({ error: "Ticket not found." });
 
-  sendToOwner(ownerId, { type: "ticket.updated", ticket: result.ticket });
+  announceTicket(ownerId, "ticket.updated", result.ticket);
   sendToOwner(
     ownerId,
     { type: "agent.reply", ticketId: result.ticket.id, reply: result.reply },
     result.ticket.conversationId
   );
 
-  return res.status(201).json(result);
+  return res.status(201).json({ ticket: show(result.ticket), reply: result.reply });
 });
 
 app.post("/api/tickets/:id/refund", rateLimit("refund-decision", 30), async (req, res) => {
@@ -246,19 +295,18 @@ app.post("/api/tickets/:id/refund", rateLimit("refund-decision", 30), async (req
     const reason = parsed.error.issues.find((issue) => issue.path[0] === "reason");
     return res.status(400).json({ error: reason?.message || "Choose approve or reject." });
   }
-  const { user, ownerId } = await ownerOf(req);
-  const by = user ? user.name || user.email?.split("@")[0] || "Signed-in reviewer" : "Demo reviewer";
-  const result = await store.decideRefund(req.params.id, { ...parsed.data, by }, ownerId);
+  const { ownerId, name, show } = await ticketActor(req);
+  const result = await store.decideRefund(req.params.id, { ...parsed.data, by: name }, ownerId);
   if (!result) return res.status(404).json({ error: "Refund request not found." });
 
-  sendToOwner(ownerId, { type: "ticket.updated", ticket: result.ticket });
-  if (result.error) return res.status(409).json({ error: result.error, ticket: result.ticket });
+  announceTicket(ownerId, "ticket.updated", result.ticket);
+  if (result.error) return res.status(409).json({ error: result.error, ticket: show(result.ticket) });
   sendToOwner(
     ownerId,
     { type: "agent.reply", ticketId: result.ticket.id, reply: result.reply },
     result.ticket.conversationId
   );
-  return res.json({ ticket: result.ticket });
+  return res.json({ ticket: show(result.ticket) });
 });
 
 app.post("/api/chat", rateLimit("chat", 35), async (req, res) => {
@@ -276,6 +324,7 @@ app.post("/api/chat", rateLimit("chat", 35), async (req, res) => {
     ragIndex: await indexFor(ownerId),
     streamDelayMs: 0,
   });
+  if (responseMsg.refundTicket) announceTicket(ownerId, "ticket.created", responseMsg.refundTicket);
   return res.json({ message: responseMsg });
 });
 
@@ -305,7 +354,7 @@ const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 16 * 1024 });
 
 wss.on("connection", (ws, req) => {
   const address = socketAddress(req);
-  const session = { ownerId: null, conversationId: "conv-default" };
+  const session = { ownerId: null, staff: false, conversationId: "conv-default" };
   const send = (event) => {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(event));
   };
@@ -358,12 +407,12 @@ wss.on("connection", (ws, req) => {
     joins += 1;
     const join = joins;
     try {
-      const { ownerId } = await resolveOwner(
+      const { ownerId, staff } = await resolveOwner(
         typeof payload.idToken === "string" ? `Bearer ${payload.idToken.trim()}` : "",
         payload.visitorId
       );
       // Checking a token takes time: a sign-out sent meanwhile must not be undone by an older join.
-      if (join === joins) session.ownerId = ownerId;
+      if (join === joins) Object.assign(session, { ownerId, staff });
       if (CONVERSATION_ID.test(String(payload.conversationId || ""))) {
         session.conversationId = payload.conversationId;
       }
@@ -382,12 +431,12 @@ wss.on("connection", (ws, req) => {
         emit: send,
       });
       for (const ticket of [result.ticket, result.refundTicket]) {
-        if (ticket) sendToOwner(ownerId, { type: "ticket.created", ticket });
+        if (ticket) announceTicket(ownerId, "ticket.created", ticket);
       }
     } catch (err) {
       const known = err instanceof PublicError;
       if (!known) console.error("Agent error:", err);
-      if (known && join === joins) session.ownerId = null;
+      if (known && join === joins) Object.assign(session, { ownerId: null, staff: false });
       send({ type: "error", error: known ? err.message : "Unable to process message right now." });
     } finally {
       if (payload.type === "chat.send") busy = false;
@@ -400,5 +449,6 @@ export { server, store };
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   server.listen(PORT, HOST, () => {
     console.log(`SupportPilot listening at http://localhost:${PORT}`);
+    if (!STAFF_EMAILS.size) console.warn("STAFF_EMAILS is empty: nobody can decide a signed-in customer's refund.");
   });
 }
