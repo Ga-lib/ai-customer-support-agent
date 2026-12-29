@@ -10,8 +10,9 @@ Done:
 - Tests for eligible, not eligible, approve, reject, double click, changed amount, privacy and storage failure.
 - Signed-in refund test on the Firebase emulators.
 - README, screenshot, spec and data blueprint.
+- Deployed on 2026-12-29 as revision `supportpilot-00008-dx7`.
+- Checked on the live app as a demo visitor: NC-1088 approved with a double tap (one approval, $219.00), NC-1120 rejected with a reason. Both show the right status and history in the chat and the queue.
 
 Next:
 
-- Deploy. The live app still runs the version from 2026-12-25. The command-line deploy was refused (see `known-issues.md`), so it must go through the Google tool that made the earlier versions.
-- Then approve one refund and reject one on the live app.
+- Check the live-connection label and one signed-in refund on the live app. Both are covered by automated tests.
