@@ -10,11 +10,30 @@ A real-time customer support agent that answers questions from company documenta
 
 - **Grounded documentation answers (RAG):** Hybrid chunked retrieval combining BM25, TF-IDF cosine similarity, and domain synonym expansion with inline numbered citations (`[1]`, `[2]`).
 - **Searchable knowledge base:** Category filters, full-text search, markdown reader, and live article creation/deletion that immediately re-indexes the retriever.
-- **Multi-step tool use:** Rules in `server/agent.js` read the request and choose the steps, so the same request always takes the same path. Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
+- **Multi-step tool use:** Rules in `server/agent.js` read the request and choose the steps, so the same request always takes the same path. Visible execution trace streamed step-by-step for `search_knowledge_base`, `lookup_order`, `check_refund_eligibility`, `request_refund`, `calculate_shipping_eta`, `update_shipping_address`, `create_support_ticket`, and `escalate_to_human`.
 - **Policy guardrails:** Shipping address updates are allowed only while an order is `processing`. Shipped orders are blocked and routed for a carrier intercept. Refund eligibility enforces 30-day standard, 45-day Plus, and 90-day defective windows.
+- **Human approval for refunds:** An eligible refund becomes a request that waits in the queue. It is marked as issued only after a person approves it.
 - **Human escalation queue:** Automatically detects security incidents, settled duplicate charges, frustration, explicit handoff requests, and undocumented queries, packaging a structured brief, recommended action, and SLA target.
 - **Real-time WebSocket chat:** Streams thinking indicators, tool events, source excerpts, token output, and live specialist replies back into the customer thread.
 - **Optional external LLM provider:** Works with no API key: answers are put together from the matched passages and tool results. With an OpenAI-compatible endpoint (`LLM_API_KEY`), a model writes the final answer from the same facts. It never chooses or runs tools.
+
+## How refund approval works
+
+![A refund waiting for approval in the support queue](docs/refund-approval.png)
+
+1. The customer asks for a refund. If the policy allows it, the server creates a request with the order, amount, fee and policy reason. Nothing is refunded yet.
+2. A reviewer opens the **Escalations** tab and taps **Approve** or **Reject**. Reject needs a reason, and the customer sees it.
+3. On approval, the server works out the amount again from the order. If it changed, nothing is issued and the reviewer must check the new amount.
+4. The customer sees the new status in the chat, with a history of who decided and when.
+
+Safety rules:
+
+- The browser never sends an amount, and the server ignores one if it is sent.
+- One order has one refund request. Both decisions are final, so a refund cannot be approved twice and a rejected one cannot be issued.
+- The check and the change happen in one step, so a double click has one result.
+- It works for demo visitors (in memory) and signed-in accounts (saved in Firestore).
+
+This is a demo: no real money moves and no payment service is connected. Each visitor plays both the customer and the reviewer. A real shop would give reviewers their own staff accounts.
 
 ## Privacy and limits
 
@@ -44,6 +63,7 @@ Node.js Server (Express 5 + ws)
 | Scenario | Prompt |
 | :--- | :--- |
 | Multi-step refund check | `Can I return order NC-1088 for a refund? Please check the policy and calculate what I'd get back.` |
+| Refund approval | `I want a refund for NC-1088`, then open **Escalations** and approve or reject it |
 | Allowed tool mutation | `Update the shipping address on order NC-1042 to House 28, Road 11, Banani, Dhaka 1213.` |
 | Blocked mutation + escalation | `I need to change the delivery address for order NC-1104 right away.` |
 | 90-day defective policy | `My webcam in order NC-1120 stopped focusing. It's been over 30 days—am I still eligible?` |
