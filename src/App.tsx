@@ -26,12 +26,15 @@ import {
 import { MessageItem } from "./components/MessageItem";
 import { KnowledgeBaseView } from "./components/KnowledgeBaseView";
 import { EscalationsView } from "./components/EscalationsView";
+import { RefundBadge } from "./components/RefundPanel";
 import type {
   ChatMessage,
   KnowledgeArticle,
   OrderRecord,
   QuickPrompt,
   RagSource,
+  RefundDecision,
+  RefundTicket,
   SupportTicket,
   ToolTraceItem,
 } from "./types";
@@ -62,6 +65,12 @@ const WELCOME: ChatMessage = {
     "Welcome to **SupportPilot**. Ask about shipping, returns, warranties, billing, or include an order ID like `NC-1042`, `NC-1088`, `NC-1104`, or `NC-1120` to run a live multi-step check.\n\nIf an issue needs special authority (like a duplicate charge or post-shipment intercept), I'll prepare a full handoff brief in the **Escalations** tab.",
   createdAt: new Date().toISOString(),
 };
+
+/** Adds new tickets at the top. Tickets already in the list keep their place and newer state. */
+function addTickets(list: SupportTicket[], ...added: (SupportTicket | null | undefined)[]): SupportTicket[] {
+  const fresh = added.filter((a): a is SupportTicket => Boolean(a) && !list.some((t) => t.id === a?.id));
+  return fresh.length ? [...fresh, ...list] : list;
+}
 
 /** Calls the API as the signed-in account or this visitor. Throws an Error with a readable message. */
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
@@ -98,6 +107,7 @@ export function App() {
   const [articles, setArticles] = useState<KnowledgeArticle[]>([]);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
+  const [openTicketId, setOpenTicketId] = useState<string | null>(null);
 
   const [messages, setMessages] = useState<ChatMessage[]>([WELCOME]);
   const [input, setInput] = useState("");
@@ -258,11 +268,7 @@ export function App() {
 
           case "escalation.created":
           case "ticket.created":
-            if (data.ticket) {
-              setTickets((prev) =>
-                prev.some((t) => t.id === data.ticket.id) ? prev : [data.ticket, ...prev]
-              );
-            }
+            setTickets((prev) => addTickets(prev, data.ticket));
             break;
 
           case "ticket.updated":
@@ -290,6 +296,7 @@ export function App() {
             const finalMsg = data.message as ChatMessage;
             const targetId = streamingMsgIdRef.current;
             answeringSocketRef.current = null;
+            setTickets((prev) => addTickets(prev, finalMsg.refundTicket));
             if (!targetId) break;
             setMessages((prev) =>
               prev.map((m) =>
@@ -393,8 +400,7 @@ export function App() {
         setMessages((prev) =>
           prev.map((m) => (m.id === placeholderId ? { ...finalMsg, id: placeholderId, streaming: false } : m))
         );
-        const { ticket } = finalMsg;
-        if (ticket) setTickets((prev) => (prev.some((t) => t.id === ticket.id) ? prev : [ticket, ...prev]));
+        setTickets((prev) => addTickets(prev, finalMsg.ticket, finalMsg.refundTicket));
         setSending(false);
         setThinkingStatus(null);
         refreshOrders();
@@ -457,6 +463,30 @@ export function App() {
     }
   };
 
+  /** Sends no amount: the server works it out again from the order. */
+  const handleDecideRefund = async (ticket: RefundTicket, decision: RefundDecision) => {
+    try {
+      const body = { ...decision, revision: ticket.refund.revision };
+      showTicket((await api<{ ticket: SupportTicket }>(`/tickets/${ticket.id}/refund`, "POST", body)).ticket);
+    } catch (err) {
+      showError(err);
+      // Refused: somebody decided first, or the amount changed. Show the request as it is now.
+      const account = accountRef.current;
+      await api<{ tickets: SupportTicket[] }>("/tickets")
+        .then((d) => {
+          if (accountRef.current === account) setTickets(d.tickets);
+        })
+        .catch(() => {});
+    }
+  };
+
+  const openTicket = (ticketId: string | null) => {
+    setOpenTicketId(ticketId);
+    setActiveTab("escalations");
+  };
+
+  const refundTickets = useMemo(() => tickets.filter((t): t is RefundTicket => Boolean(t.refund)), [tickets]);
+
   const openTicketCount = useMemo(
     () => tickets.filter((t) => t.status !== "resolved").length,
     [tickets]
@@ -508,7 +538,7 @@ export function App() {
           <button
             type="button"
             className={`nav-btn ${activeTab === "escalations" ? "active" : ""}`}
-            onClick={() => setActiveTab("escalations")}
+            onClick={() => openTicket(null)}
           >
             <AlertTriangle size={15} />
             <span>Escalations</span>
@@ -589,32 +619,36 @@ export function App() {
                   <Package size={13} /> Sample Orders
                 </div>
                 <div className="order-list">
-                  {orders.map((order) => (
-                    <button
-                      key={order.id}
-                      type="button"
-                      className="order-card"
-                      onClick={() => setInput(`Check status and policy details for order ${order.id}`)}
-                    >
-                      <div className="order-top">
-                        <span className="mono-id">{order.id}</span>
-                        <span
-                          className={`status-dot-label ${
-                            order.status === "delivered"
-                              ? "delivered"
-                              : order.status === "shipped"
-                                ? "shipped"
-                                : "processing"
-                          }`}
-                        >
-                          {order.status}
+                  {orders.map((order) => {
+                    const refund = refundTickets.find((t) => t.orderId === order.id)?.refund;
+                    return (
+                      <button
+                        key={order.id}
+                        type="button"
+                        className="order-card"
+                        onClick={() => setInput(`Check status and policy details for order ${order.id}`)}
+                      >
+                        <div className="order-top">
+                          <span className="mono-id">{order.id}</span>
+                          <span
+                            className={`status-dot-label ${
+                              order.status === "delivered"
+                                ? "delivered"
+                                : order.status === "shipped"
+                                  ? "shipped"
+                                  : "processing"
+                            }`}
+                          >
+                            {order.status}
+                          </span>
+                        </div>
+                        <span className="order-meta">
+                          {order.items[0]?.name} · ${order.total.toFixed(0)}
                         </span>
-                      </div>
-                      <span className="order-meta">
-                        {order.items[0]?.name} · ${order.total.toFixed(0)}
-                      </span>
-                    </button>
-                  ))}
+                        {refund && <RefundBadge status={refund.status} />}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
             </aside>
@@ -628,7 +662,10 @@ export function App() {
                     message={msg}
                     isSelected={inspectedMsgId === msg.id}
                     onInspect={(m) => setInspectedMsgId(m.id)}
-                    onOpenEscalations={() => setActiveTab("escalations")}
+                    refundTicket={
+                      msg.refundTicket && (refundTickets.find((t) => t.id === msg.refundTicket?.id) || msg.refundTicket)
+                    }
+                    onOpenEscalations={openTicket}
                   />
                 ))}
                 {thinkingStatus && (
@@ -726,8 +763,10 @@ export function App() {
         {activeTab === "escalations" && (
           <EscalationsView
             tickets={tickets}
+            openTicketId={openTicketId}
             onUpdateStatus={handleUpdateTicketStatus}
             onSendReply={handleSendTicketReply}
+            onDecideRefund={handleDecideRefund}
           />
         )}
       </main>

@@ -1,20 +1,27 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Clock, Send, ShieldAlert } from "lucide-react";
-import type { SupportTicket } from "../types";
+import type { RefundDecision, RefundTicket, SupportTicket } from "../types";
+import { RefundBadge, RefundPanel } from "./RefundPanel";
 
 interface EscalationsViewProps {
   tickets: SupportTicket[];
+  /** The ticket opened from the chat, if any. */
+  openTicketId: string | null;
   onUpdateStatus: (ticketId: string, status: SupportTicket["status"]) => Promise<void>;
   onSendReply: (ticketId: string, body: string) => Promise<boolean>;
+  onDecideRefund: (ticket: RefundTicket, decision: RefundDecision) => Promise<void>;
 }
 
 export const EscalationsView: React.FC<EscalationsViewProps> = ({
   tickets,
+  openTicketId,
   onUpdateStatus,
   onSendReply,
+  onDecideRefund,
 }) => {
   const [filter, setFilter] = useState<"all" | SupportTicket["status"]>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(tickets[0]?.id || null);
+  const [selectedId, setSelectedId] = useState<string | null>(openTicketId || tickets[0]?.id || null);
+  const detailRef = useRef<HTMLDivElement | null>(null);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -24,6 +31,11 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
   );
 
   const active = filtered.find((t) => t.id === selectedId) || filtered[0] || null;
+
+  // On a phone the list sits above the ticket, so bring the opened one into view.
+  useEffect(() => {
+    if (openTicketId) detailRef.current?.scrollIntoView({ block: "start" });
+  }, [openTicketId]);
 
   const handleReply = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -48,7 +60,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
         <div>
           <h2>Human Escalation Queue</h2>
           <p className="muted-text">
-            Complex, urgent, or policy-exception tickets prepared for live specialist takeover.
+            Refunds waiting for approval, and complex, urgent, or policy-exception tickets for a specialist.
           </p>
         </div>
         <div className="pill-row">
@@ -83,7 +95,11 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 <div className="kb-card-top">
                   <span className="mono-id">{t.id}</span>
                   <span className={`badge ${priorityClass(t.priority)}`}>{t.priority}</span>
-                  <span className="badge badge-neutral">{statusLabel(t.status)}</span>
+                  {t.refund ? (
+                    <RefundBadge status={t.refund.status} />
+                  ) : (
+                    <span className="badge badge-neutral">{statusLabel(t.status)}</span>
+                  )}
                 </div>
                 <h3>{t.subject}</h3>
                 <p>{t.reason}</p>
@@ -92,7 +108,7 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
           )}
         </div>
 
-        <div className="esc-detail">
+        <div className="esc-detail" ref={detailRef}>
           {active ? (
             <>
               <div className="esc-detail-head">
@@ -117,9 +133,23 @@ export const EscalationsView: React.FC<EscalationsViewProps> = ({
                 >
                   <option value="open">Open</option>
                   <option value="in_progress">In Progress</option>
-                  <option value="resolved">Resolved</option>
+                  <option value="resolved" disabled={active.refund?.status === "pending_approval"}>
+                    Resolved
+                  </option>
                 </select>
               </div>
+
+              {active.refund && (
+                <RefundPanel
+                  key={active.id}
+                  refund={active.refund}
+                  onDecide={async (decision) => {
+                    setFilter("all"); // a decided ticket is resolved: keep it on the screen
+                    setSelectedId(active.id);
+                    await onDecideRefund(active as RefundTicket, decision);
+                  }}
+                />
+              )}
 
               <div className="brief-card">
                 <div className="brief-row">

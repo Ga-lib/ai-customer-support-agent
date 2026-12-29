@@ -1,5 +1,6 @@
 import { executeTool } from "./tools.js";
 import { synthesizeWithLLM } from "./llm.js";
+import { money } from "./refunds.js";
 
 function extractOrderId(text) {
   const match = String(text || "").toUpperCase().match(/\b(NC-\d{4})\b/);
@@ -38,6 +39,15 @@ function detectIntent(message) {
     );
   const wantsRefund =
     /\b(refund|return|money back|send back|eligible|eligibility|cancel)\b/.test(lower);
+  // Checking eligibility is always safe. A request is created only when the person asks for the refund.
+  const refusesRefund =
+    /\b(don'?t|do not|didn'?t|not|never|without)\b[^.?!]{0,24}\b(refund|return|cancel|money back)/.test(lower);
+  const asksRefundStatus =
+    /\b(status of|where is|where's|update on|what happened to|track)\b[^.?!]{0,24}\brefund\b|\brefund status\b/.test(lower);
+  const wantsRefundRequest =
+    !refusesRefund &&
+    !asksRefundStatus &&
+    (/\b(refund|return|money back|send back|cancel)\b/.test(lower) || (isDefective && wantsRefund));
   const wantsAddressUpdate =
     /\b(update|change|modify|redirect|wrong)\b/.test(lower) &&
     /\b(address|delivery|shipping|destination)\b/.test(lower);
@@ -61,6 +71,8 @@ function detectIntent(message) {
     isAngry,
     isDefective,
     wantsRefund,
+    wantsRefundRequest,
+    asksRefundStatus,
     wantsAddressUpdate,
     wantsShippingEta,
     wantsOrderStatus,
@@ -88,11 +100,26 @@ function formatSourcesFooter(sources) {
   return `\n\n**Sources:**\n${lines.join("\n")}`;
 }
 
+/** What the customer is told about a refund request. */
+function describeRefundRequest({ id, refund }) {
+  const last = refund.history.at(-1);
+  if (refund.status === "issued") {
+    const approval = refund.history.find((h) => h.action === "approved");
+    return `**Refund status:** Issued — **${money(refund.amount)}** for **${refund.orderId}**, approved by ${approval.by} on ${approval.at.slice(0, 10)} (request **${id}**). This is a demo, so no real money moves.`;
+  }
+  if (refund.status === "rejected") {
+    return `**Refund status:** Not approved — decided by ${last.by} on ${last.at.slice(0, 10)} (request **${id}**).\n- **Reason:** ${last.reason}\n- To discuss it, ask me to connect you with a human specialist.`;
+  }
+  return `**Refund status:** Waiting for approval — request **${id}** for **${money(refund.amount)}**. A person must approve it first, so nothing has been refunded yet.`;
+}
+
 function buildGroundedReply({
   message,
   sources,
   orderResult,
   refundResult,
+  refundTicket,
+  refundRequestError,
   addressResult,
   shippingResult,
   escalationTicket,
@@ -131,7 +158,9 @@ function buildGroundedReply({
     }
   }
 
-  if (refundResult?.ok) {
+  // A decided request is final, so its status replaces the eligibility answer.
+  const refundDecided = refundTicket && refundTicket.refund.status !== "pending_approval";
+  if (refundResult?.ok && !refundDecided) {
     if (refundResult.eligible) {
       const feeLine =
         refundResult.returnFee > 0
@@ -145,6 +174,14 @@ function buildGroundedReply({
         `**Refund eligibility:** Not automatically eligible — ${refundResult.reason}`
       );
     }
+  }
+
+  if (refundTicket) {
+    parts.push(describeRefundRequest(refundTicket));
+  } else if (refundRequestError) {
+    parts.push(`**Refund request not created:** ${refundRequestError}`);
+  } else if (intent.asksRefundStatus && refundResult?.ok) {
+    parts.push(`There is no refund request for **${refundResult.orderId}** yet.`);
   }
 
   if (shippingResult?.ok) {
@@ -187,7 +224,7 @@ function buildGroundedReply({
     parts.push(
       `---\n**Escalated to a human specialist** (Ticket **${escalationTicket.id}** · Priority: **${escalationTicket.priority.toUpperCase()}**)\n- **Reason:** ${escalationTicket.reason}\n- **Target response:** ${sla}\n- A full brief with your context and matched policy notes is now waiting in the **Escalations** tab.`
     );
-  } else if (intent.wantsRefund && refundResult && !refundResult.eligible) {
+  } else if (intent.wantsRefund && refundResult && !refundResult.eligible && !refundTicket) {
     parts.push(`If you'd like an exception review, ask me to escalate this order to a human specialist.`);
   }
 
@@ -259,6 +296,24 @@ export async function runSupportAgent({
     });
   }
 
+  // An eligible refund waits for a person. Nothing here can issue it.
+  let refundTicket = refundResult?.existingRequest || null;
+  let refundRequestError = null;
+  if (refundResult?.eligible && !refundTicket && intent.wantsRefundRequest) {
+    const request = await runToolStep("request_refund", {
+      orderId: intent.orderId,
+      isDefective: intent.isDefective,
+      summary: `Customer asked: "${message.trim().slice(0, 300)}"`,
+      sources: sources.map((s) => ({ title: s.title, section: s.section, score: s.score })),
+    });
+    if (request.ok) {
+      refundTicket = request.ticket;
+      if (request.created) emit({ type: "ticket.created", ticket: refundTicket });
+    } else {
+      refundRequestError = request.error;
+    }
+  }
+
   let addressResult = null;
   if (intent.wantsAddressUpdate && intent.orderId) {
     const newAddr = extractNewAddress(message);
@@ -299,7 +354,8 @@ export async function runSupportAgent({
     intent.wantsHuman ||
     intent.isAngry ||
     Boolean(addressResult?.requiresEscalation) ||
-    (intent.isDefective && refundResult?.eligible) ||
+    // With a refund request, the case is already waiting for a person.
+    (intent.isDefective && refundResult?.eligible && !refundTicket) ||
     (sources.length === 0 && !orderResult && !shippingResult);
 
   if (needsEscalation) {
@@ -379,6 +435,8 @@ export async function runSupportAgent({
       sources,
       orderResult,
       refundResult,
+      refundTicket,
+      refundRequestError,
       addressResult,
       shippingResult,
       escalationTicket,
@@ -408,6 +466,7 @@ export async function runSupportAgent({
     sources,
     toolTrace: trace,
     ticket: escalationTicket,
+    refundTicket,
     mode,
     latencyMs,
     createdAt: new Date().toISOString(),
@@ -428,6 +487,8 @@ function summarizeToolResult(name, result) {
       return result.eligible
         ? `Eligible ($${result.refundableAmount.toFixed(2)} refundable)`
         : `Outside ${result.windowDays}-day window`;
+    case "request_refund":
+      return `${result.created ? "Waiting for approval" : "Request already exists"} (${money(result.ticket.refund.amount)})`;
     case "calculate_shipping_eta":
       return `${result.shippingTier}: ${result.eta}`;
     case "update_shipping_address":

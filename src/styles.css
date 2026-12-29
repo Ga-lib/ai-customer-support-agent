@@ -1082,6 +1082,102 @@ a:focus-visible {
   font-size: 13px;
 }
 
+/* Refund requests */
+.refund-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  font-size: 13px;
+}
+
+.msg-content .refund-card {
+  margin-top: 8px;
+}
+
+.refund-card > .btn-secondary {
+  align-self: flex-start;
+}
+
+.refund-head,
+.refund-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.refund-badge {
+  align-self: flex-start;
+}
+
+.refund-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.refund-figures dt {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.refund-figures dd {
+  margin: 2px 0 0;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.refund-figures .refund-amount {
+  font-weight: 700;
+}
+
+.refund-policy {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.refund-actions button {
+  min-height: 44px;
+  padding-inline: 16px;
+}
+
+.btn-danger,
+.btn-danger:hover:not(:disabled) {
+  background: #be123c;
+}
+
+.refund-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  color: var(--text-muted);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.refund-history strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.refund-history time {
+  display: block;
+  font-size: 12px;
+}
+
+.refund-history p {
+  margin: 2px 0 0;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;

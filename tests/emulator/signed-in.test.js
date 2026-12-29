@@ -109,6 +109,37 @@ test("a signed-in ticket survives a restart and keeps replies sent at the same m
   assert.deepEqual(saved.replies.map((r) => r.body).sort(), [...replies].sort());
 });
 
+test("a signed-in refund is decided once, survives a restart and stays private", async () => {
+  const ask = (account, orderId) => api(account, "/chat", "POST", { message: `I want a refund for ${orderId}` });
+  const saved = async (id) => (await new SupportStore().listTickets({ ownerId: alice.uid })).find((t) => t.id === id);
+
+  // Asked twice at the same moment: one request.
+  const asks = await Promise.all([ask(alice, "NC-1088"), ask(alice, "NC-1088")]);
+  const [{ id }, twin] = asks.map((a) => a.body.message.refundTicket);
+  assert.equal(twin.id, id);
+  assert.equal((await saved(id)).refund.status, "pending_approval");
+
+  const approve = { decision: "approve", revision: 1, amount: 99999 };
+  assert.equal((await api(bob, `/tickets/${id}/refund`, "POST", approve)).status, 404);
+  const clicks = await Promise.all([1, 2, 3].map(() => api(alice, `/tickets/${id}/refund`, "POST", approve)));
+  assert.deepEqual(clicks.map((c) => c.status).sort(), [200, 409, 409]);
+  const issued = await saved(id);
+  assert.equal(issued.refund.status, "issued");
+  assert.equal(issued.refund.amount, 219);
+  assert.deepEqual(issued.refund.history.map((h) => h.action), ["requested", "approved", "issued"]);
+  assert.equal(issued.refund.history[1].by, "alice");
+
+  const other = (await ask(alice, "NC-1120")).body.message.refundTicket.id;
+  const reject = { decision: "reject", revision: 1, reason: "No photo of the fault" };
+  assert.equal((await api(alice, `/tickets/${other}/refund`, "POST", reject)).status, 200);
+  assert.equal((await api(alice, `/tickets/${other}/refund`, "POST", { ...approve, revision: 2 })).status, 409);
+  assert.equal((await saved(other)).refund.history.at(-1).reason, "No photo of the fault");
+
+  assert.equal((await firestore(bob, `/tickets/${id}`)).status, 403);
+  const fields = { ownerId: { stringValue: alice.uid } };
+  assert.equal((await firestore(alice, `/tickets/${id}`, "PATCH", { fields })).status, 403);
+});
+
 test("rules let an account read its own documents and nothing else", async () => {
   const { id } = (await api(alice, "/kb", "POST", ARTICLE)).body.article;
   const doc = `/kb_articles/${id}`;

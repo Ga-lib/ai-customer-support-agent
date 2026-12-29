@@ -87,6 +87,17 @@ const TicketReplySchema = z.object({
   author: z.string().trim().min(1).max(80).optional(),
 });
 
+// There is no amount here on purpose: the server works it out from the order.
+const REJECT_REASON = "Give a reason of 3 to 500 characters.";
+const RefundDecisionSchema = z.discriminatedUnion("decision", [
+  z.object({ decision: z.literal("approve"), revision: z.number().int().positive() }),
+  z.object({
+    decision: z.literal("reject"),
+    revision: z.number().int().positive(),
+    reason: z.string(REJECT_REASON).trim().min(3, REJECT_REASON).max(500, REJECT_REASON),
+  }),
+]);
+
 // Open sockets: ws -> { ownerId, conversationId }
 const wsClients = new Map();
 
@@ -229,6 +240,27 @@ app.post("/api/tickets/:id/reply", rateLimit("ticket-reply", 30), async (req, re
   return res.status(201).json(result);
 });
 
+app.post("/api/tickets/:id/refund", rateLimit("refund-decision", 30), async (req, res) => {
+  const parsed = RefundDecisionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    const reason = parsed.error.issues.find((issue) => issue.path[0] === "reason");
+    return res.status(400).json({ error: reason?.message || "Choose approve or reject." });
+  }
+  const { user, ownerId } = await ownerOf(req);
+  const by = user ? user.name || user.email?.split("@")[0] || "Signed-in reviewer" : "Demo reviewer";
+  const result = await store.decideRefund(req.params.id, { ...parsed.data, by }, ownerId);
+  if (!result) return res.status(404).json({ error: "Refund request not found." });
+
+  sendToOwner(ownerId, { type: "ticket.updated", ticket: result.ticket });
+  if (result.error) return res.status(409).json({ error: result.error, ticket: result.ticket });
+  sendToOwner(
+    ownerId,
+    { type: "agent.reply", ticketId: result.ticket.id, reply: result.reply },
+    result.ticket.conversationId
+  );
+  return res.json({ ticket: result.ticket });
+});
+
 app.post("/api/chat", rateLimit("chat", 35), async (req, res) => {
   const parsed = ChatSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -349,7 +381,9 @@ wss.on("connection", (ws, req) => {
         streamDelayMs: 12,
         emit: send,
       });
-      if (result.ticket) sendToOwner(ownerId, { type: "ticket.created", ticket: result.ticket });
+      for (const ticket of [result.ticket, result.refundTicket]) {
+        if (ticket) sendToOwner(ownerId, { type: "ticket.created", ticket });
+      }
     } catch (err) {
       const known = err instanceof PublicError;
       if (!known) console.error("Agent error:", err);

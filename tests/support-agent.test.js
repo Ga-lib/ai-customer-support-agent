@@ -6,6 +6,7 @@ import { SEED_ARTICLES } from "../server/seed.js";
 import { executeTool } from "../server/tools.js";
 import { runSupportAgent } from "../server/agent.js";
 import { resolveLLMConfig } from "../server/llm.js";
+import { fakeFirestore } from "./fake-firestore.js";
 
 test("RAG retrieves relevant policy passages with citations", () => {
   const index = new HybridRAGIndex(SEED_ARTICLES);
@@ -200,35 +201,6 @@ test("a rejected sign-in token is an error, not an anonymous visitor", async () 
   assert.equal((await store.verifyToken("Bearer good")).uid, "alice");
   await assert.rejects(store.verifyToken("Bearer old"), { status: 401 });
 });
-
-function fakeFirestore() {
-  const docs = new Map();
-  const snapshot = (key) => ({
-    id: key.split("/")[1],
-    exists: docs.has(key),
-    data: () => docs.get(key),
-  });
-  return {
-    size: () => docs.size,
-    runTransaction: (run) => run({ get: (ref) => ref.get(), set: (ref, value) => ref.set(value) }),
-    collection: (name) => ({
-      doc: (id) => ({
-        get: async () => snapshot(`${name}/${id}`),
-        set: async (value) => void docs.set(`${name}/${id}`, value),
-        delete: async () => void docs.delete(`${name}/${id}`),
-      }),
-      where: (field, _op, value) => ({
-        limit: () => ({
-          get: async () => ({
-            docs: [...docs.keys()]
-              .filter((k) => k.startsWith(`${name}/`) && docs.get(k)[field] === value)
-              .map(snapshot),
-          }),
-        }),
-      }),
-    }),
-  };
-}
 
 test("only delivery questions get a shipping estimate", async () => {
   const ask = async (message) => {

@@ -6,6 +6,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getAuth } from "firebase-admin/auth";
 import { SEED_ARTICLES, buildSeedOrders, buildSeedTickets } from "./seed.js";
 import { resolveLLMConfig } from "./llm.js";
+import { decide, money, newRefund, refundTicketId } from "./refunds.js";
 
 function loadFirebaseConfig() {
   const cfgPath = path.resolve(process.cwd(), "firebase-applet-config.json");
@@ -236,7 +237,11 @@ export class SupportStore {
         console.error("Could not save the ticket, keeping it in memory:", err.message);
       }
     }
-    if (!tickets.has(ticket.id) && tickets.size >= MAX_TICKETS) tickets.delete(tickets.keys().next().value);
+    if (!tickets.has(ticket.id) && tickets.size >= MAX_TICKETS) {
+      // A refund is never dropped: forgetting it would let the same order be refunded again.
+      const oldest = [...tickets.values()].find((t) => !t.refund);
+      if (oldest) tickets.delete(oldest.id);
+    }
     tickets.set(ticket.id, ticket);
     return ticket;
   }
@@ -257,6 +262,7 @@ export class SupportStore {
         return next;
       });
     } catch (err) {
+      if (err instanceof PublicError) throw err;
       throw storageError("update the ticket", err);
     }
   }
@@ -287,12 +293,109 @@ export class SupportStore {
   }
 
   async updateTicket(ticketId, patch, ownerId = null) {
-    return this.changeTicket(ticketId, ownerId, (ticket) => ({
-      ...ticket,
-      ...(patch.status ? { status: patch.status } : {}),
-      ...(patch.priority ? { priority: patch.priority } : {}),
-      updatedAt: new Date().toISOString(),
-    }));
+    return this.changeTicket(ticketId, ownerId, (ticket) => {
+      if (patch.status === "resolved" && ticket.refund?.status === "pending_approval") {
+        throw new PublicError(409, "Approve or reject the refund first.");
+      }
+      return {
+        ...ticket,
+        ...(patch.status ? { status: patch.status } : {}),
+        ...(patch.priority ? { priority: patch.priority } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+  }
+
+  /** This owner's refund request for an order, or null. */
+  async findRefund(orderId, ownerId = null) {
+    const id = refundTicketId(orderId, ownerId);
+    if (!this.isSaved(ownerId)) return this.workspace(ownerId).tickets.get(id) || null;
+    try {
+      const snap = await this.db.collection("tickets").doc(id).get();
+      return snap.exists && snap.data().ownerId === ownerId ? { ...snap.data(), id } : null;
+    } catch (err) {
+      throw storageError("load the refund request", err);
+    }
+  }
+
+  /**
+   * Records a request that waits for a person. One order has one request, whatever its status.
+   * Unlike a handoff, it is never kept in memory for an account when Firestore is down: a
+   * forgotten decision could lead to a second refund.
+   */
+  async requestRefund(check, { conversationId, summary, sources }, ownerId = null, now = new Date()) {
+    const at = now.toISOString();
+    const ticket = {
+      id: refundTicketId(check.orderId, ownerId),
+      ownerId: ownerId || null,
+      conversationId,
+      orderId: check.orderId,
+      subject: `Refund approval: ${money(check.refundableAmount)} for ${check.orderId}`,
+      category: "Returns",
+      priority: "high",
+      status: "open",
+      reason: check.reason,
+      summary,
+      recommendedAction: check.isDefectiveClaim
+        ? "Ask for a photo of the fault, then approve the refund, or reject it and offer a replacement."
+        : "Check the order and the policy reason, then approve or reject the refund.",
+      sources,
+      replies: [],
+      refund: newRefund(check, at),
+      isSeed: false,
+      createdAt: at,
+      updatedAt: at,
+    };
+
+    if (!this.isSaved(ownerId)) {
+      const existing = this.workspace(ownerId).tickets.get(ticket.id);
+      if (existing) return { ticket: existing, created: false };
+      return { ticket: await this.saveTicket(ticket, ownerId), created: true };
+    }
+    const ref = this.db.collection("tickets").doc(ticket.id);
+    try {
+      return await this.db.runTransaction(async (tx) => {
+        const snap = await tx.get(ref);
+        if (snap.exists) {
+          if (snap.data().ownerId !== ownerId) throw new Error("refund ID belongs to another account");
+          return { ticket: { ...snap.data(), id: ticket.id }, created: false };
+        }
+        tx.set(ref, ticket);
+        return { ticket, created: true };
+      });
+    } catch (err) {
+      throw storageError("save the refund request", err);
+    }
+  }
+
+  /**
+   * Approves or rejects a refund. The status check, the recheck of the amount and the change
+   * happen together, so of two clicks at the same moment only one can win.
+   * Returns null when this owner has no such request, otherwise { ticket, reply, error }.
+   */
+  async decideRefund(ticketId, input, ownerId = null, now = new Date()) {
+    let outcome = null; // set again on every attempt, because Firestore may retry the transaction
+    const ticket = await this.changeTicket(ticketId, ownerId, (current) => {
+      outcome = null;
+      if (!current.refund) return current;
+      const { refund, error } = decide(current.refund, input, this.getOrder(current.refund.orderId, ownerId), now);
+      outcome = { error, reply: null };
+      if (!refund) return current;
+
+      const next = { ...current, refund, updatedAt: now.toISOString() };
+      if (error) return { ...next, subject: `Refund approval: ${money(refund.amount)} for ${refund.orderId}`, reason: refund.policyReason };
+      outcome.reply = {
+        id: `rep-${crypto.randomUUID()}`,
+        author: input.by,
+        body:
+          refund.status === "issued"
+            ? `Your refund of **${money(refund.amount)}** for order **${refund.orderId}** was approved and marked as issued. This is a demo, so no real money moves.`
+            : `Your refund request for order **${refund.orderId}** was not approved. Reason: ${input.reason}`,
+        createdAt: now.toISOString(),
+      };
+      return { ...next, status: "resolved", replies: [...(current.replies || []), outcome.reply].slice(-100) };
+    });
+    return ticket && outcome && { ticket, ...outcome };
   }
 
   async addTicketReply(ticketId, { author = "Support Specialist", body }, ownerId = null) {

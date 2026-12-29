@@ -1,17 +1,21 @@
 import React from "react";
 import { AlertTriangle, Bot, CheckCircle2, Clock, User, UserCheck, Wrench } from "lucide-react";
-import type { ChatMessage } from "../types";
+import type { ChatMessage, RefundTicket } from "../types";
 import { MarkdownText } from "./MarkdownText";
+import { RefundStatus } from "./RefundPanel";
 
 interface MessageItemProps {
   message: ChatMessage;
   onInspect: (message: ChatMessage) => void;
-  onOpenEscalations: () => void;
+  /** The refund request in this answer, as it is now. */
+  refundTicket?: RefundTicket | null;
+  onOpenEscalations: (ticketId: string) => void;
   isSelected: boolean;
 }
 
 export const MessageItem: React.FC<MessageItemProps> = ({
   message,
+  refundTicket,
   onInspect,
   onOpenEscalations,
   isSelected,
@@ -60,6 +64,10 @@ export const MessageItem: React.FC<MessageItemProps> = ({
           {message.streaming && message.content && <span className="stream-cursor" aria-hidden="true" />}
         </div>
 
+        {refundTicket && !message.streaming && (
+          <RefundStatus ticket={refundTicket} onOpen={() => onOpenEscalations(refundTicket.id)} />
+        )}
+
         {!isUser && !isHuman && ((message.toolTrace && message.toolTrace.length > 0) || message.ticket) && (
           <div className="msg-footer">
             {message.toolTrace && message.toolTrace.length > 0 && (
@@ -80,7 +88,7 @@ export const MessageItem: React.FC<MessageItemProps> = ({
             )}
 
             {message.ticket && (
-              <button type="button" className="escalation-chip" onClick={onOpenEscalations}>
+              <button type="button" className="escalation-chip" onClick={() => onOpenEscalations(message.ticket!.id)}>
                 <AlertTriangle size={12} />
                 <span>Ticket {message.ticket.id}</span>
                 <span className="dot-sep">·</span>

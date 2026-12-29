@@ -24,6 +24,31 @@ export interface TicketReply {
   createdAt: string;
 }
 
+export interface RefundEvent {
+  action: "requested" | "amount_changed" | "approved" | "issued" | "rejected";
+  by: string;
+  at: string;
+  amount?: number;
+  reason?: string;
+}
+
+export interface RefundRequest {
+  status: "pending_approval" | "issued" | "rejected";
+  orderId: string;
+  amount: number;
+  fee: number;
+  orderTotal: number;
+  policyReason: string;
+  isDefectiveClaim: boolean;
+  /** Goes up with every change, so a decision only counts for the figures the reviewer saw. */
+  revision: number;
+  history: RefundEvent[];
+}
+
+export type RefundTicket = SupportTicket & { refund: RefundRequest };
+
+export type RefundDecision = { decision: "approve" } | { decision: "reject"; reason: string };
+
 export interface SupportTicket {
   id: string;
   conversationId: string;
@@ -37,6 +62,7 @@ export interface SupportTicket {
   recommendedAction: string;
   sources: RagSource[];
   replies: TicketReply[];
+  refund?: RefundRequest;
   isSeed?: boolean;
   createdAt: string;
   updatedAt: string;
@@ -50,6 +76,7 @@ export interface ChatMessage {
   sources?: RagSource[];
   toolTrace?: ToolTraceItem[];
   ticket?: SupportTicket | null;
+  refundTicket?: RefundTicket | null;
   mode?: string;
   latencyMs?: number;
   createdAt: string;

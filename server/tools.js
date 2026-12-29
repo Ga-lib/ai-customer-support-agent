@@ -1,4 +1,5 @@
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { evaluateRefund } from "./refunds.js";
+import { PublicError } from "./store.js";
 
 export const TOOL_DEFINITIONS = [
   {
@@ -14,6 +15,11 @@ export const TOOL_DEFINITIONS = [
   {
     name: "check_refund_eligibility",
     description: "Evaluate refund eligibility against the 30-day standard, 45-day Plus, and 90-day defective windows.",
+    parameters: { orderId: "string", isDefective: "boolean (optional)" },
+  },
+  {
+    name: "request_refund",
+    description: "Create a refund request that waits for a human decision. It never issues a refund.",
     parameters: { orderId: "string", isDefective: "boolean (optional)" },
   },
   {
@@ -41,12 +47,6 @@ export const TOOL_DEFINITIONS = [
 function normalizeOrderId(raw) {
   const match = String(raw || "").toUpperCase().match(/\b(NC-\d{4})\b/);
   return match ? match[1] : String(raw || "").trim().toUpperCase();
-}
-
-export function daysBetween(isoDate, nowDate = new Date()) {
-  const parsed = new Date(isoDate);
-  if (Number.isNaN(parsed.getTime())) return null;
-  return Math.max(0, Math.floor((nowDate.getTime() - parsed.getTime()) / DAY_MS));
 }
 
 export async function executeTool(toolName, args, context) {
@@ -88,52 +88,33 @@ export async function executeTool(toolName, args, context) {
         return { ok: false, orderId, error: `Order ${orderId} could not be found.` };
       }
 
-      const defective = Boolean(args.isDefective || order.isDefectiveReported);
-      const standardWindow = order.plusMember ? 45 : 30;
-      const effectiveWindow = defective ? 90 : standardWindow;
+      // The answer still works while requests cannot be read. Creating one then fails safely.
+      const existingRequest = await store.findRefund(orderId, ownerId).catch(() => null);
+      return { ok: true, ...evaluateRefund(order, { isDefective: args.isDefective, now }), existingRequest };
+    }
 
-      if (!order.deliveredDate) {
-        return {
-          ok: true,
-          orderId,
-          status: order.status,
-          eligible: order.status === "processing",
-          windowDays: effectiveWindow,
-          daysSinceDelivery: null,
-          returnFee: 0,
-          refundableAmount: order.status === "processing" ? order.total : 0,
-          reason:
-            order.status === "processing"
-              ? "Order has not shipped yet and can be canceled for a full refund with zero fee."
-              : "Order is currently in transit. A carrier intercept or delivery refusal is required before refunding.",
-        };
+    case "request_refund": {
+      const orderId = normalizeOrderId(args.orderId);
+      const order = store.getOrder(orderId, ownerId);
+      if (!order) return { ok: false, orderId, error: `Order ${orderId} could not be found.` };
+      const check = evaluateRefund(order, { isDefective: args.isDefective, now });
+      if (!check.eligible) return { ok: false, orderId, error: `No refund request was created. ${check.reason}` };
+      try {
+        const { ticket, created } = await store.requestRefund(
+          check,
+          {
+            conversationId: conversationId || "default",
+            summary: String(args.summary || `Customer asked for a refund on ${orderId}.`).slice(0, 2000),
+            sources: Array.isArray(args.sources) ? args.sources.slice(0, 8) : [],
+          },
+          ownerId,
+          now
+        );
+        return { ok: true, orderId, created, ticket };
+      } catch (err) {
+        if (!(err instanceof PublicError)) throw err;
+        return { ok: false, orderId, error: err.message };
       }
-
-      const days = daysBetween(order.deliveredDate, now);
-      const eligible = days !== null && days <= effectiveWindow;
-      const returnFee = !eligible || defective || order.plusMember ? 0 : 6.5;
-      const refundableAmount = eligible ? Number(Math.max(0, order.total - returnFee).toFixed(2)) : 0;
-
-      return {
-        ok: true,
-        orderId,
-        status: order.status,
-        plusMember: order.plusMember,
-        isDefectiveClaim: defective,
-        deliveredDate: order.deliveredDate,
-        daysSinceDelivery: days,
-        windowDays: effectiveWindow,
-        eligible,
-        returnFee,
-        orderTotal: order.total,
-        refundableAmount,
-        payoutTimeline: "5–7 business days (cards) or 1–2 business days (wallets) after inspection",
-        reason: eligible
-          ? defective
-            ? `Eligible under the 90-day defective item coverage (${days} days since delivery) with a prepaid return label.`
-            : `Eligible within the ${standardWindow}-day return window (${days} days since delivery).`
-          : `Outside the ${effectiveWindow}-day return window (${days} days since delivery). Human review required for exceptions.`,
-      };
     }
 
     case "calculate_shipping_eta": {
