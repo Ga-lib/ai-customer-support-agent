@@ -23,7 +23,8 @@ Done:
 - Fixed: the queue was slightly wider than a phone screen when the reply box was showing.
 - Deployed on 2026-12-31 as revision `supportpilot-00009-569`, with `STAFF_EMAILS` set.
 - Checked on the live app as a demo visitor: the customer view has no decision buttons, and the reviewer view approved NC-1088 once.
+- Checked signed in on 2026-12-31: the queue says "You are a reviewer" and the connection label says Live.
 
 Next:
 
-- Sign in on the live app with the reviewer account and check that the queue says "You are a reviewer". Automated tests cover this already.
+- Optional: ask for a refund from a second Google account on the live app and approve it from the reviewer account. Automated tests cover this already.
